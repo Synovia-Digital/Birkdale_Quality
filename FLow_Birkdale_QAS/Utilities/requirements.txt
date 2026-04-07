@@ -1,0 +1,6 @@
+# Core scaffold uses only the Python standard library.
+# Add OCR/vision packages when you wire in the extractor layer, for example:
+# pillow
+# pdf2image
+# opencv-python
+# pytesseract

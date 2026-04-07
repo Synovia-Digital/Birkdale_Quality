@@ -1,0 +1,4 @@
+party_type,name,address_line_1,address_line_2,address_line_3,postcode,country,eori_no,alias_1,alias_2,active
+consignee,,,,,,,,,,Y
+deliver_to,,,,,,,,,,Y
+consignor,,,,,,,,,,Y

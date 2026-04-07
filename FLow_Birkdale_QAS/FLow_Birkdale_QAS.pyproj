@@ -24,11 +24,25 @@
     <Compile Include="FLow_Birkdale_QAS.py" />
     <Compile Include="Jobs\FLow_Birkdale_QAS.py" />
     <Compile Include="Render\FLow_Birkdale_QAS.py" />
+    <Compile Include="scripts\BKD_Populate_StagingConsignments.py" />
+    <Compile Include="scripts\BKD_Populate_StagingENS.py" />
+    <Compile Include="scripts\BKD_Populate_StagingSupDec.py" />
+    <Compile Include="Utilities\Initial_Test_Probe - Copy %282%29.py" />
+    <Compile Include="Utilities\EORI_Checker.py" />
+    <Compile Include="Utilities\Initial_Test_Probe - Copy %284%29.py" />
+    <Compile Include="Utilities\dATAmODEL.py" />
+    <Compile Include="Utilities\Deserialise.py" />
+    <Compile Include="Utilities\Initial_Test_Probe - Copy %287%29.py" />
+    <Compile Include="Utilities\Initial_Test_Probe - Copy %288%29.py" />
+    <Compile Include="Utilities\Initial_Test_Probe - Copy %289%29.py" />
+    <Compile Include="Utilities\Initial_Test_Probe - Copy.py" />
     <Compile Include="Utilities\Initial_Test_Probe.py" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="Jobs\" />
+    <Folder Include="NewFolder1\" />
     <Folder Include="Render\" />
+    <Folder Include="scripts\" />
     <Folder Include="Utilities\" />
   </ItemGroup>
   <Import Project="$(MSBuildExtensionsPath32)\Microsoft\VisualStudio\v$(VisualStudioVersion)\Python Tools\Microsoft.PythonTools.targets" />

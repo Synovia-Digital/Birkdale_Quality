@@ -1,0 +1,78 @@
+{
+  "file_name": "EXAMPLE-0001.pdf",
+  "template_name": "BIRKDALE_PACKING_LIST_V1",
+  "provider_status": "sidecar_loaded",
+  "doc_confidence": 0.97,
+  "page_count": 1,
+  "header": {
+    "packing_list_no": "EXAMPLE-0001",
+    "trade_terms": "DDP",
+    "credit_terms": "30 Days",
+    "carrier": "Palletline",
+    "reason_for_export": "Commercial",
+    "terms_of_trade": "Free delivery",
+    "total_gross_weight_kg": 120.0,
+    "total_net_weight_kg": 110.0,
+    "total_value_gbp": 550.0,
+    "package_count": 2,
+    "package_uom": "Pallet"
+  },
+  "parties": {
+    "consignee": {
+      "name": "Example Customer",
+      "address_lines": [
+        "Unit 1",
+        "Example Road",
+        "Dublin",
+        "IE"
+      ],
+      "eori_no": "IE1234567A",
+      "confidence": 0.98
+    },
+    "deliver_to": {
+      "name": "Example Customer DC",
+      "address_lines": [
+        "Dock 4",
+        "Distribution Park",
+        "Dublin",
+        "IE"
+      ],
+      "confidence": 0.97
+    }
+  },
+  "footer": {
+    "exporter_name": "BIRKDALE",
+    "place_and_date": "COVENTRY 01/01/2026"
+  },
+  "lines": [
+    {
+      "line_no": 1,
+      "full_code": "1001000",
+      "st_code": "ABC123",
+      "description": "EXAMPLE PRODUCT A",
+      "location": "CV",
+      "qty": 10,
+      "uom": "Each",
+      "gross_weight_kg": 60.0,
+      "net_weight_kg": 55.0,
+      "line_value_gbp": 300.0,
+      "country_code": "CN",
+      "confidence": 0.98
+    },
+    {
+      "line_no": 2,
+      "full_code": "1002000",
+      "st_code": "ABC124",
+      "description": "EXAMPLE PRODUCT B",
+      "location": "CV",
+      "qty": 5,
+      "uom": "Box of 10",
+      "gross_weight_kg": 60.0,
+      "net_weight_kg": 55.0,
+      "line_value_gbp": 250.0,
+      "country_code": "IN",
+      "confidence": 0.98
+    }
+  ],
+  "provenance": []
+}

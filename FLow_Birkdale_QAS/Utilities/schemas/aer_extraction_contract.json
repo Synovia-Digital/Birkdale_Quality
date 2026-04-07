@@ -1,0 +1,323 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Birkdale AER Extraction Contract",
+  "type": "object",
+  "required": [
+    "file_name"
+  ],
+  "properties": {
+    "document_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "file_name": {
+      "type": "string"
+    },
+    "template_name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "provider_status": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "doc_confidence": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "page_count": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "quality": {
+      "type": "object"
+    },
+    "header": {
+      "type": "object",
+      "properties": {
+        "packing_list_no": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trade_terms": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "credit_terms": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "carrier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason_for_export": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "terms_of_trade": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "total_gross_weight_kg": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "total_net_weight_kg": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "total_value_gbp": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "package_count": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "package_uom": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "parties": {
+      "type": "object",
+      "properties": {
+        "consignee": {
+          "$ref": "#/$defs/party"
+        },
+        "deliver_to": {
+          "$ref": "#/$defs/party"
+        },
+        "consignor": {
+          "$ref": "#/$defs/party"
+        }
+      }
+    },
+    "footer": {
+      "type": "object",
+      "properties": {
+        "period_from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "period_to": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exporter_reference_no": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exporter_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "place_and_date": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "signature_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "registered_office_name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/line"
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  },
+  "$defs": {
+    "party": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "address_lines": {
+          "type": [
+            "array",
+            "string",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "eori_no": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "derived": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "line": {
+      "type": "object",
+      "properties": {
+        "line_no": {
+          "type": [
+            "integer",
+            "string",
+            "null"
+          ]
+        },
+        "full_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "st_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "qty": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "uom": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gross_weight_kg": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "net_weight_kg": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "line_value_gbp": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        },
+        "country_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

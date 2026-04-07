@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Birkdale Normalized Packing List",
+  "type": "object",
+  "required": [
+    "document_id",
+    "file_name",
+    "template_name",
+    "header",
+    "parties",
+    "lines",
+    "metadata"
+  ],
+  "properties": {
+    "document_id": {
+      "type": "string"
+    },
+    "file_name": {
+      "type": "string"
+    },
+    "template_name": {
+      "type": "string"
+    },
+    "header": {
+      "type": "object"
+    },
+    "parties": {
+      "type": "object"
+    },
+    "footer": {
+      "type": "object"
+    },
+    "lines": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "metadata": {
+      "type": "object"
+    },
+    "provenance": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    }
+  }
+}

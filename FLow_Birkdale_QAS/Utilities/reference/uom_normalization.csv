@@ -1,0 +1,11 @@
+raw_uom,normalized_uom,pack_type,pack_size,convertible_to_base_units,multiplier_to_base_units
+Each,EACH,EACH,1,Y,1
+Pairs,PAIR,PAIR,2,N,
+Pack,PACK,PACK,,N,
+Box of 5,BOX,BOX,5,Y,5
+Box of 10,BOX,BOX,10,Y,10
+Box of 15,BOX,BOX,15,Y,15
+Box of 25,BOX,BOX,25,Y,25
+Box of 50,BOX,BOX,50,Y,50
+Box of 100,BOX,BOX,100,Y,100
+Pallet,PALLET,PALLET,1,N,

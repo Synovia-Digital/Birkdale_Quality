@@ -1,0 +1,114 @@
+{
+  "rules": [
+    {
+      "rule_id": "DOC_001",
+      "severity": "warning",
+      "description": "Template is expected to be single-page."
+    },
+    {
+      "rule_id": "HDR_001",
+      "severity": "hard_fail",
+      "description": "Packing list number is required."
+    },
+    {
+      "rule_id": "HDR_002",
+      "severity": "hard_fail",
+      "description": "Header total gross weight is required."
+    },
+    {
+      "rule_id": "HDR_003",
+      "severity": "hard_fail",
+      "description": "Header total net weight is required."
+    },
+    {
+      "rule_id": "HDR_004",
+      "severity": "hard_fail",
+      "description": "Header total value is required."
+    },
+    {
+      "rule_id": "PRT_001",
+      "severity": "hard_fail",
+      "description": "Consignee name is required."
+    },
+    {
+      "rule_id": "PRT_002",
+      "severity": "hard_fail",
+      "description": "Deliver To name is required."
+    },
+    {
+      "rule_id": "PRT_003",
+      "severity": "hard_fail",
+      "description": "Consignor must be resolved."
+    },
+    {
+      "rule_id": "LIN_001",
+      "severity": "hard_fail",
+      "description": "At least one line is required."
+    },
+    {
+      "rule_id": "LIN_002",
+      "severity": "warning",
+      "description": "Charge lines should normally not carry weight."
+    },
+    {
+      "rule_id": "SUM_001",
+      "severity": "hard_fail",
+      "description": "Header gross must reconcile to line gross sum."
+    },
+    {
+      "rule_id": "SUM_002",
+      "severity": "hard_fail",
+      "description": "Header net must reconcile to line net sum."
+    },
+    {
+      "rule_id": "SUM_003",
+      "severity": "hard_fail",
+      "description": "Header value must reconcile to line value sum."
+    },
+    {
+      "rule_id": "SUM_004",
+      "severity": "hard_fail",
+      "description": "Document gross must be >= document net."
+    },
+    {
+      "rule_id": "SUM_005",
+      "severity": "warning",
+      "description": "Each line gross should be >= line net."
+    },
+    {
+      "rule_id": "SUM_006",
+      "severity": "warning",
+      "description": "Country summary should be derivable from lines."
+    },
+    {
+      "rule_id": "QTY_001",
+      "severity": "info",
+      "description": "Qty is summarized by UOM instead of blindly combined."
+    },
+    {
+      "rule_id": "ANA_000",
+      "severity": "info",
+      "description": "Historical baseline not available for this party combination."
+    },
+    {
+      "rule_id": "ANA_001",
+      "severity": "warning",
+      "description": "Value per kg outside historical baseline."
+    },
+    {
+      "rule_id": "ANA_002",
+      "severity": "warning",
+      "description": "Gross weight outside historical baseline."
+    },
+    {
+      "rule_id": "ANA_003",
+      "severity": "warning",
+      "description": "Line count outside historical baseline."
+    },
+    {
+      "rule_id": "ANA_004",
+      "severity": "warning",
+      "description": "Package count outside historical baseline."
+    }
+  ]
+}

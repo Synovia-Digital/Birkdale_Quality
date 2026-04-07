@@ -1,941 +1,766 @@
+# ==============================================================================
+#  Synovia Digital Ltd
+#  Product  : Synovia Flow (Fusion Release 4)
+#  Module   : BKD_Data_Model_Report.py
+#  Purpose  : Analyse init schema tables in Fusion_Flow_Birkdale and produce
+#             a branded, multi-tab Excel data model report.
+#
+#  Tabs produced:
+#    1  Overview          — Table inventory, row counts, link map
+#    2  ENS_Headers       — Column profiling (nulls, distinct, samples)
+#    3  Consignment_Hdr   — Column profiling
+#    4  Consignment_Dtl   — Column profiling
+#    5  Goods_Lookup      — Column profiling
+#    6  Goods_Detail      — Column profiling
+#    7  Consignors        — Distinct consignor EORIs + names, shipment counts
+#    8  Consignees        — Distinct consignee EORIs + names, shipment counts
+#    9  Importers         — Distinct importer EORIs, shipment counts
+#   10  Exporters         — Distinct exporter EORIs, shipment counts
+#   11  Buyers_Sellers    — Buyer/seller EORI analysis
+#   12  Goods_Commodity   — Commodity code frequency, mass, packages
+#   13  Movement_Timeline — Movements by month/year
+#   14  Relationships     — FK join health (matched vs orphan counts)
+#   15  Data_Quality      — Null % heatmap across all tables
+#
+#  Output: d:\BKD_Data_Model\BKD_Data_Model_Report.xlsx
+# ==============================================================================
 
-"""
-================================================================================
-  Synovia Flow -- TSS Birkdale Test Environment Probe
-  Licensed Component: Synovia Digital Ltd
-================================================================================
-
-  Product:      Synovia Flow (Customs Declaration Management)
-  Module:       TSS Birkdale Test Environment Probe
-  Version:      1.0.0
-  Database:     Fusion_TSS
-  Schema:       BRK (Birkdale)
-  API:          TSS Declaration API v2.9.4 (TEST)
-
-  Description:
-  ------------
-  Probes the TSS TEST environment to discover what declaration data
-  already exists for the Birkdale credentials.  This is a READ-ONLY
-  discovery script — it does not create, update, or delete anything.
-
-  The probe sweeps every filterable resource in the Declaration API:
-
-      Phase 1:  ENS Headers       (filter by status)
-      Phase 2:  SFDs              (filter by status)
-      Phase 3:  Supplementary Declarations  (filter by status)
-      Phase 4:  Full Frontier Declarations  (filter by status)
-      Phase 5:  Internal Market Movements   (filter by status)
-      Phase 6:  GVMS GMRs         (filter by status)
-      Phase 7:  Permission Grant   (check EORI access)
-      Phase 8:  Cross-reference    (link discovered refs across types)
-      Phase 9:  Summary dashboard + JSON/HTML output
-
-  API Navigation:
-      GET /<resource>?filter=status=<STATUS>      → discover refs
-      GET /<resource>?reference=<REF>&fields=...  → read details
-
-  Outputs (to D:\\TSS_Madrid\\Birkdale):
-  --------------------------------------
-  - brk_probe_<timestamp>.json     Full discovery results
-  - brk_probe_<timestamp>.html     Interactive viewer
-
-  Prerequisites:
-  --------------
-  - D:\\confguration\\fusion_TSS.ini
-  - CFG.Credentials + CFG.Environments for BRK/TST in Fusion_TSS
-  - pip install rich requests pyodbc
-
-  Usage:
-      python TSS_BRK_Probe.py
-
-  Copyright (c) 2026 Synovia Digital Ltd. All rights reserved.
-================================================================================
-"""
-
-__version__ = '1.0.0'
-__product__ = 'Synovia Flow'
-__module__  = 'TSS Birkdale Test Environment Probe'
-
-import base64
-import configparser
-import json
 import os
 import sys
-import time
-from datetime import datetime, timezone
+import configparser
+from datetime import datetime
+from pathlib import Path
 
 import pyodbc
-import requests
-from rich.console import Console
-from rich.panel   import Panel
-from rich.table   import Table
-from rich.rule    import Rule
-from rich         import box
-
-con = Console(highlight=False, width=140)
-
-
-# ==============================================================
-#  CLIENT CONFIG
-# ==============================================================
-CLIENT_CODE = 'BRK'
-CLIENT_NAME = 'Birkdale'
-ENV_CODE    = 'TST'
-DB_NAME     = 'Fusion_TSS'
-INI_PATH    = r'D:\confguration\fusion_TSS.ini'
-
-RATE_LIMIT  = 0.20          # polite pause between API calls (seconds)
-API_TIMEOUT = 30
-
-TIMESTAMP   = datetime.now().strftime('%Y%m%d_%H%M%S')
-OUTPUT_DIR  = r'D:\TSS_Madrid\Birkdale'
-JSON_FILE   = os.path.join(OUTPUT_DIR, f'brk_probe_{TIMESTAMP}.json')
-HTML_FILE   = os.path.join(OUTPUT_DIR, f'brk_probe_{TIMESTAMP}.html')
-
-# ──────────────────────────────────────────────────────────────
-#  STATUSES TO PROBE PER RESOURCE
-#  (confirmed valid against TSS API v2.9.4)
-# ──────────────────────────────────────────────────────────────
-
-# ENS Header statuses — from [TSS].[CV_ens_status]
-ENS_STATUSES = [
-    'Draft',
-    'Submitted',
-    'Processing',
-    'Trader Input Required',
-    'Authorised for Movement',
-    'Authorised for movement',     # API is case-sensitive
-    'Arrived',
-    'Cancelled',
-]
-
-# SFD statuses — all 9 return HTTP 200 (confirmed by CWF probe)
-SFD_STATUSES = [
-    'Draft',
-    'Submitted',
-    'Processing',
-    'Trader Input Required',
-    'Authorised for Movement',
-    'Authorised for movement',
-    'Amendment Required',
-    'Arrived',
-    'Cancelled',
-]
-
-# Supplementary Declaration statuses — from [TSS].[CV_sd_status]
-# Removed: Accepted, Rejected, Cleared, Amendment Required (HTTP 400)
-SUP_DEC_STATUSES = [
-    'closed',
-    'trader input required',
-    'draft',
-    'submitted',
-    'processing',
-    'final processing',
-    'pending payment',
-    'payment received',
-    'on hold',
-    'in periodic',
-    'reconciliation',
-    'fiscal hold',
-    'tax calculation verification',
-    'in conversion to immi',
-    'cancelled',
-]
-
-# FFD statuses
-FFD_STATUSES = [
-    'Draft',
-    'Submitted',
-    'Processing',
-    'Trader Input Required',
-    'Arrived',
-    'Cancelled',
-]
-
-# IMMI statuses
-IMMI_STATUSES = [
-    'Draft',
-    'Submitted',
-    'Processing',
-    'Trader Input Required',
-    'Cancelled',
-]
-
-# GVMS GMR statuses
-GVMS_STATUSES = [
-    'Draft',
-    'Submitted',
-    'Cancelled',
-]
-
-
-# ──────────────────────────────────────────────────────────────
-#  FIELD SETS FOR READS
-# ──────────────────────────────────────────────────────────────
-ENS_READ_FIELDS = (
-    'status,movement_type,identity_no_of_transport,'
-    'nationality_of_transport,arrival_date_time,arrival_port,'
-    'place_of_loading,place_of_unloading,seal_number,route,'
-    'carrier_eori,carrier_name,haulier_eori,error_message'
+from openpyxl import Workbook
+from openpyxl.styles import (
+    Font, PatternFill, Alignment, Border, Side, GradientFill
 )
+from openpyxl.styles.numbers import FORMAT_PERCENTAGE_00
+from openpyxl.utils import get_column_letter
+from openpyxl.chart import BarChart, Reference
+from openpyxl.chart.series import DataPoint
 
-SFD_READ_FIELDS = (
-    'status,goods_description,transport_document_number,'
-    'importer_eori,movement_reference_number,'
-    'ens_consignment_reference,trader_reference,'
-    'error_message'
-)
+# ── SETTINGS ───────────────────────────────────────────────────────────────────
+CONFIG_PATH = r"D:\Applications\FLow_V2\Birkdale\Birkdale\Configuration\config.ini"
+OUTPUT_DIR  = r"D:\BKD_Data_Model"
+OUTPUT_FILE = "BKD_Data_Model_Report.xlsx"
 
-SUP_DEC_READ_FIELDS = (
-    'status,movement_reference_number,trader_reference,'
-    'importer_eori,arrival_date_time,port_of_arrival,'
-    'transport_document_number,submission_due_date,'
-    'total_packages,clear_date_time,goods_description,'
-    'error_message'
-)
+# ── BRAND COLOURS (Synovia navy / amber) ───────────────────────────────────────
+NAVY      = "0D1B3E"
+NAVY_MID  = "1A3A6B"
+NAVY_LITE = "2E5FA3"
+AMBER     = "F5A623"
+AMBER_LT  = "FDE9C0"
+WHITE     = "FFFFFF"
+GREY_HD   = "E8ECF3"
+GREY_ROW  = "F5F7FB"
+GREEN_OK  = "D4EDDA"
+RED_WARN  = "F8D7DA"
+YELLOW_W  = "FFF3CD"
+TEAL      = "17A2B8"
+TEAL_LT   = "D1ECF1"
 
-FFD_READ_FIELDS = (
-    'status,movement_type,declaration_category,'
-    'arrival_date_time,arrival_port,importer_eori,'
-    'goods_description,location_of_goods,error_message'
-)
+def _strip(s):
+    return s.strip().strip('"').strip("'").strip()
 
-IMMI_READ_FIELDS = (
-    'status,declaration_category,arrival_date_time,'
-    'importer_eori,representation_type,mode_of_transport,'
-    'transport_document_reference,trader_reference,error_message'
-)
-
-
-# ==============================================================
-#  DATABASE
-# ==============================================================
-def make_conn():
+def get_conn():
     cfg = configparser.ConfigParser()
-    cfg.read(INI_PATH)
-    d = cfg['database']
-    return pyodbc.connect(
-        f"DRIVER={d['driver']};SERVER={d['server']};DATABASE={DB_NAME};"
-        f"UID={d['user']};PWD={d['password']};"
-        f"Encrypt={d.get('encrypt','yes')};"
-        f"TrustServerCertificate={d.get('trust_server_certificate','no')};",
-        autocommit=False)
+    cfg.read(CONFIG_PATH)
+    s = cfg["database_server"]
+    cs = (
+        f"DRIVER={{{_strip(s['driver'])}}};"
+        f"SERVER={_strip(s['server'])};"
+        f"DATABASE={_strip(s['database'])};"
+        f"UID={_strip(s['user'])};"
+        f"PWD={_strip(s['password'])};"
+        f"Encrypt={_strip(s.get('encrypt','yes'))};"
+        f"TrustServerCertificate={_strip(s.get('trust_server_certificate','no'))};"
+    )
+    return pyodbc.connect(cs, timeout=30)
 
-
-def query(sql, params=None):
-    conn = make_conn()
+def qry(conn, sql, params=None):
     cur = conn.cursor()
     cur.execute(sql, params or [])
-    cols = [c[0] for c in cur.description] if cur.description else []
+    cols = [d[0] for d in cur.description]
     rows = cur.fetchall()
-    conn.close()
-    return [dict(zip(cols, r)) for r in rows]
+    return cols, [list(r) for r in rows]
 
+# ── STYLE HELPERS ──────────────────────────────────────────────────────────────
 
-def load_credentials():
-    rows = query("""
-        SELECT e.base_url, cr.tss_username, cr.tss_password
-        FROM CFG.Credentials cr
-        JOIN CFG.Environments e ON e.env_code = cr.env_code
-        WHERE cr.client_code=? AND cr.env_code=? AND cr.active=1
-    """, [CLIENT_CODE, ENV_CODE])
-    if not rows:
-        con.print(f'[red]No active {ENV_CODE} credentials for {CLIENT_CODE}[/red]')
-        sys.exit(1)
-    return rows[0]
+def fill(hex_colour):
+    return PatternFill("solid", fgColor=hex_colour)
 
+def font(bold=False, colour=WHITE, size=10, italic=False, name="Montserrat"):
+    return Font(bold=bold, color=colour, size=size, italic=italic, name=name)
 
-# ==============================================================
-#  TSS API CLIENT
-# ==============================================================
-class TssApi:
-    def __init__(self, base_url, username, password):
-        self.base_url = base_url.rstrip('/') + '/x_fhmrc_tss_api/v1/tss_api'
-        self.session = requests.Session()
-        b64 = base64.b64encode(f'{username}:{password}'.encode()).decode()
-        self.session.headers.update({
-            'Accept': 'application/json',
-            'Authorization': f'Basic {b64}',
-        })
-        self.total_calls = 0
-        self.errors = []
+def border_thin():
+    s = Side(style="thin", color="CCCCCC")
+    return Border(left=s, right=s, top=s, bottom=s)
 
-    def _get(self, endpoint, params):
-        url = f'{self.base_url}/{endpoint}'
-        display_params = {k: v for k, v in params.items() if k != 'fields'}
-        param_str = '&'.join(f'{k}={v}' for k, v in display_params.items())
-        con.print(f'    [dim]GET /{endpoint}?{param_str}[/dim]')
-        t0 = time.time()
-        try:
-            r = self.session.get(url, params=params, timeout=API_TIMEOUT)
-            self.total_calls += 1
-            ms = int((time.time() - t0) * 1000)
-            time.sleep(RATE_LIMIT)
-            if r.status_code == 200:
-                return 200, r.json().get('result'), r.text, ms
-            self.errors.append(
-                f'{endpoint}?{param_str} → HTTP {r.status_code}')
-            return r.status_code, None, r.text[:500], ms
-        except requests.exceptions.ReadTimeout:
-            self.total_calls += 1
-            ms = int((time.time() - t0) * 1000)
-            self.errors.append(f'{endpoint}?{param_str} → TIMEOUT')
-            return 0, None, 'TIMEOUT', ms
-        except Exception as e:
-            self.total_calls += 1
-            ms = int((time.time() - t0) * 1000)
-            self.errors.append(f'{endpoint}?{param_str} → {str(e)[:80]}')
-            return 0, None, str(e)[:500], ms
+def border_bottom(colour="CCCCCC"):
+    return Border(bottom=Side(style="thin", color=colour))
 
-    # ── Filter (discover refs) ────────────────────────────────
-    def filter_resource(self, resource, status):
-        return self._get(resource, {'filter': f'status={status}'})
+def align(h="left", v="center", wrap=False):
+    return Alignment(horizontal=h, vertical=v, wrap_text=wrap)
 
-    # ── Read (get detail) ─────────────────────────────────────
-    def read_resource(self, resource, reference, fields):
-        return self._get(resource, {
-            'reference': reference, 'fields': fields})
+def hdr_cell(ws, row, col, value,
+             bg=NAVY, fg=WHITE, bold=True, size=10,
+             h="center", wrap=False, italic=False):
+    c = ws.cell(row=row, column=col, value=value)
+    c.fill     = fill(bg)
+    c.font     = font(bold=bold, colour=fg, size=size, italic=italic)
+    c.alignment = align(h=h, v="center", wrap=wrap)
+    c.border   = border_thin()
+    return c
 
-    # ── Permission Grant ──────────────────────────────────────
-    def check_permission(self, importer_eori):
-        return self._get('permission_grant', {
-            'importer_eori': importer_eori})
+def data_cell(ws, row, col, value,
+              bg=None, fg="1A1A2E", bold=False,
+              h="left", wrap=False, num_fmt=None):
+    c = ws.cell(row=row, column=col, value=value)
+    if bg:
+        c.fill = fill(bg)
+    c.font      = Font(bold=bold, color=fg, size=10, name="Consolas")
+    c.alignment = align(h=h, v="center", wrap=wrap)
+    c.border    = border_thin()
+    if num_fmt:
+        c.number_format = num_fmt
+    return c
 
+def section_title(ws, row, col, value, span=1, bg=NAVY_MID):
+    c = ws.cell(row=row, column=col, value=value)
+    c.fill      = fill(bg)
+    c.font      = font(bold=True, colour=WHITE, size=11)
+    c.alignment = align(h="left", v="center")
+    if span > 1:
+        ws.merge_cells(
+            start_row=row, start_column=col,
+            end_row=row,   end_column=col+span-1
+        )
+    return c
 
-# ==============================================================
-#  HELPERS
-# ==============================================================
-def sc(status):
-    """Rich colour tag based on status keyword."""
-    s = (status or '').lower()
-    if any(k in s for k in ('authorised', 'arrived', 'accepted', 'cleared', 'closed')):
-        return 'green'
-    if any(k in s for k in ('submitted', 'processing', 'draft')):
-        return 'yellow'
-    if any(k in s for k in ('required', 'amendment')):
-        return 'bright_yellow'
-    if any(k in s for k in ('rejected', 'error', 'failed')):
-        return 'red'
-    if 'cancelled' in s:
-        return 'dim red'
-    return 'white'
+def percent_colour(pct):
+    """Background colour for null % — green=0, yellow=mid, red=high."""
+    if pct == 0:      return GREEN_OK
+    if pct < 10:      return "E8F5E9"
+    if pct < 30:      return YELLOW_W
+    if pct < 60:      return "FFE0B2"
+    return RED_WARN
 
+def autofit(ws, min_w=10, max_w=50):
+    for col in ws.columns:
+        best = min_w
+        for cell in col:
+            try:
+                v = str(cell.value) if cell.value is not None else ""
+                best = max(best, min(len(v)+2, max_w))
+            except Exception:
+                pass
+        ws.column_dimensions[get_column_letter(col[0].column)].width = best
 
-def trunc(v, n=30):
-    s = str(v or '')
-    return s[:n] + '..' if len(s) > n else s
+def freeze(ws, row=2, col=1):
+    ws.freeze_panes = ws.cell(row=row, column=col)
 
+def sheet_tab_colour(ws, hex_c):
+    ws.sheet_properties.tabColor = hex_c
 
-def extract_refs_from_filter(result):
+# ── HEADER BANNER ──────────────────────────────────────────────────────────────
+
+def add_banner(ws, title, subtitle, ncols=12):
+    ws.row_dimensions[1].height = 40
+    ws.row_dimensions[2].height = 22
+    ws.merge_cells(start_row=1,start_column=1,end_row=1,end_column=ncols)
+    c = ws.cell(row=1, column=1,
+                value=f"  Synovia Flow  ·  BKD Data Model  ·  {title}")
+    c.fill      = fill(NAVY)
+    c.font      = Font(bold=True, color=WHITE, size=14, name="Montserrat")
+    c.alignment = align(h="left", v="center")
+
+    ws.merge_cells(start_row=2,start_column=1,end_row=2,end_column=ncols)
+    c2 = ws.cell(row=2, column=1, value=f"  {subtitle}")
+    c2.fill      = fill(NAVY_MID)
+    c2.font      = Font(bold=False, color=AMBER, size=10, name="Montserrat",italic=True)
+    c2.alignment = align(h="left", v="center")
+
+# ── PROFILING QUERY ────────────────────────────────────────────────────────────
+
+def profile_table(conn, schema, table):
+    """Return list of dicts: col, dtype, total, nulls, null_pct, distinct, sample."""
+    cols_sql = """
+        SELECT COLUMN_NAME, DATA_TYPE
+        FROM   INFORMATION_SCHEMA.COLUMNS
+        WHERE  TABLE_SCHEMA=? AND TABLE_NAME=?
+        ORDER  BY ORDINAL_POSITION
     """
-    Extract reference numbers from a TSS filter response.
-    Handles all known response shapes:
-      - List of dicts with 'number' key (most common)
-      - List of dicts with 'reference'/'sfd_number'/'sup_dec_number' etc.
-      - List of strings
-      - Single dict
-      - None / empty
-    """
-    if not result:
-        return []
+    _, col_rows = qry(conn, cols_sql, [schema, table])
 
-    if isinstance(result, list):
-        refs = []
-        for item in result:
-            if isinstance(item, str):
-                refs.append(item.strip())
-            elif isinstance(item, dict):
-                r = (item.get('number')
-                     or item.get('reference')
-                     or item.get('sfd_number')
-                     or item.get('sup_dec_number')
-                     or item.get('ffd_number')
-                     or item.get('glr_number')
-                     or item.get('dec_number')
-                     or item.get('declaration_number')
-                     or '')
-                if r:
-                    refs.append(r.strip())
-        return refs
+    _, cnt_rows = qry(conn, f"SELECT COUNT(*) FROM [{schema}].[{table}]")
+    total = cnt_rows[0][0] if cnt_rows else 0
 
-    if isinstance(result, dict):
-        r = (result.get('number')
-             or result.get('reference')
-             or result.get('sfd_number')
-             or result.get('sup_dec_number')
-             or result.get('ffd_number')
-             or result.get('glr_number')
-             or result.get('dec_number')
-             or result.get('declaration_number')
-             or '')
-        return [r.strip()] if r else []
-
-    return []
-
-
-# ==============================================================
-#  PROBE ENGINE
-# ==============================================================
-def probe_resource(api, resource, statuses, label):
-    """
-    Probe a resource across all valid statuses.
-    Returns: { status: [refs], ... }, set(all_refs)
-    """
-    con.print()
-    con.rule(f'[bold cyan]{label}[/bold cyan]')
-    con.print(f'  [dim]GET /{resource}?filter=status=<STATUS>[/dim]')
-    con.print()
-
-    by_status = {}
-    all_refs = set()
-
-    for status in statuses:
-        http, result, raw, ms = api.filter_resource(resource, status)
-
-        if http == 200:
-            refs = extract_refs_from_filter(result)
-            new = [r for r in refs if r not in all_refs]
-            all_refs.update(refs)
-            by_status[status] = refs
-            colour = 'green' if refs else 'dim'
-            con.print(
-                f'  [{colour}]{status:<35}  '
-                f'{len(refs):>5} refs  '
-                f'({len(new)} new)  {ms}ms[/{colour}]')
-        elif http == 400:
-            by_status[status] = []
-            con.print(
-                f'  [dim red]{status:<35}  '
-                f'HTTP 400 (invalid filter)  {ms}ms[/dim red]')
-        else:
-            by_status[status] = []
-            con.print(
-                f'  [red]{status:<35}  '
-                f'HTTP {http}  {ms}ms[/red]')
-
-    con.print(
-        f'\n  [bold]Total unique {label} refs: {len(all_refs)}[/bold]')
-
-    return by_status, all_refs
-
-
-def read_sample(api, resource, refs, fields, label, max_sample=5):
-    """
-    Read a small sample of discovered refs to show data shape.
-    Returns list of (ref, status, summary_dict) tuples.
-    """
-    if not refs:
-        return []
-
-    sample = sorted(refs)[:max_sample]
     results = []
-
-    con.print(f'\n  [dim]Reading sample ({len(sample)} of {len(refs)})...[/dim]')
-
-    for i, ref in enumerate(sample, 1):
-        http, result, raw, ms = api.read_resource(resource, ref, fields)
-        if http == 200 and result:
-            status = result.get('status', '?')
-            results.append((ref, status, result))
-            # Build a one-line summary from a few key fields
-            parts = [f'[{sc(status)}]{status}[/{sc(status)}]']
-            for k in ['importer_eori', 'carrier_eori', 'arrival_port',
-                       'arrival_date_time', 'goods_description',
-                       'movement_type', 'declaration_category',
-                       'port_of_arrival', 'mode_of_transport']:
-                v = result.get(k)
-                if v:
-                    parts.append(f'{k}={trunc(v, 20)}')
-                    if len(parts) >= 5:
-                        break
-            con.print(
-                f'    {i:>2}  [cyan]{ref}[/cyan]  '
-                + '  '.join(parts)
-                + f'  [dim]{ms}ms[/dim]')
-        else:
-            con.print(
-                f'    {i:>2}  [red]{ref}  HTTP {http}  {ms}ms[/red]')
-
-    return results
-
-
-# ==============================================================
-#  HTML REPORT GENERATOR
-# ==============================================================
-def write_html(discovery, summary):
-    """Generate an interactive HTML probe report."""
-    import html as html_mod
-
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-    html_parts = [f"""<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Birkdale TSS Probe – {TIMESTAMP}</title>
-<style>
-  :root {{ --bg:#0b0e14; --bg2:#161b22; --panel:#1a2235; --border:#30363d;
-           --accent:#3d7eff; --green:#22c55e; --yellow:#f59e0b; --red:#ef4444;
-           --text:#c9d1d9; --dim:#6b7fa8; --mono:'Consolas',monospace; }}
-  * {{ box-sizing:border-box; margin:0; padding:0; }}
-  body {{ font-family:-apple-system,sans-serif; background:var(--bg); color:var(--text); }}
-  .container {{ max-width:1100px; margin:0 auto; padding:24px; }}
-  h1 {{ color:#f0f6fc; font-size:22px; margin-bottom:4px; }}
-  h2 {{ color:#f0f6fc; font-size:16px; margin:18px 0 10px; }}
-  .subtitle {{ font-size:13px; color:var(--dim); margin-bottom:20px; }}
-  .card {{ background:var(--panel); border:1px solid var(--border); border-radius:10px;
-           padding:16px 20px; margin-bottom:14px; }}
-  table {{ width:100%; border-collapse:collapse; font-size:13px; }}
-  th {{ text-align:left; padding:6px 10px; color:var(--dim); font-size:11px;
-        text-transform:uppercase; letter-spacing:.5px; border-bottom:1px solid var(--border); }}
-  td {{ padding:6px 10px; border-bottom:1px solid rgba(48,54,61,.5); }}
-  .mono {{ font-family:var(--mono); font-size:12px; }}
-  .green {{ color:var(--green); }} .yellow {{ color:var(--yellow); }}
-  .red {{ color:var(--red); }} .dim {{ color:var(--dim); }}
-  .pill {{ display:inline-block; font-size:11px; font-weight:700; padding:2px 8px;
-           border-radius:10px; }}
-  .pill-green {{ background:rgba(34,197,94,.15); color:var(--green); }}
-  .pill-yellow {{ background:rgba(245,158,11,.15); color:var(--yellow); }}
-  .pill-red {{ background:rgba(239,68,68,.15); color:var(--red); }}
-  .pill-dim {{ background:rgba(107,127,168,.15); color:var(--dim); }}
-  .big-num {{ font-size:28px; font-weight:800; color:var(--accent); }}
-  .stat-grid {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; }}
-  .stat-box {{ text-align:center; }}
-  .stat-label {{ font-size:11px; color:var(--dim); text-transform:uppercase; }}
-</style></head><body><div class="container">
-<h1>TSS Birkdale – Test Environment Probe</h1>
-<p class="subtitle">{CLIENT_NAME} ({CLIENT_CODE}) · {ENV_CODE} · {summary['api_base']} · {summary['generated']}</p>
-"""]
-
-    # Summary stats
-    html_parts.append('<div class="card"><div class="stat-grid">')
-    for label, count in summary['totals'].items():
-        html_parts.append(
-            f'<div class="stat-box">'
-            f'<div class="big-num">{count}</div>'
-            f'<div class="stat-label">{html_mod.escape(label)}</div></div>')
-    html_parts.append(
-        f'<div class="stat-box">'
-        f'<div class="big-num">{summary["api_calls"]}</div>'
-        f'<div class="stat-label">API Calls</div></div>')
-    html_parts.append(
-        f'<div class="stat-box">'
-        f'<div class="big-num">{summary["elapsed"]:.0f}s</div>'
-        f'<div class="stat-label">Runtime</div></div>')
-    html_parts.append('</div></div>')
-
-    # Per-resource breakdown
-    for resource_key, data in discovery.items():
-        by_status = data.get('by_status', {})
-        total = data.get('total', 0)
-        sample = data.get('sample', [])
-
-        html_parts.append(
-            f'<div class="card"><h2>{html_mod.escape(resource_key)} '
-            f'<span class="dim">({total} refs)</span></h2>')
-
-        # Status table
-        html_parts.append(
-            '<table><thead><tr><th>Status</th><th>Count</th></tr></thead><tbody>')
-        for status, refs in by_status.items():
-            n = len(refs)
-            pill_class = 'pill-green' if n > 0 else 'pill-dim'
-            html_parts.append(
-                f'<tr><td>{html_mod.escape(status)}</td>'
-                f'<td><span class="pill {pill_class}">{n}</span></td></tr>')
-        html_parts.append('</tbody></table>')
-
-        # Sample reads
-        if sample:
-            html_parts.append(
-                '<h2 style="margin-top:14px">Sample Reads</h2>'
-                '<table><thead><tr><th>Reference</th><th>Status</th>'
-                '<th>Key Fields</th></tr></thead><tbody>')
-            for ref, status, rec in sample:
-                # Pick interesting fields
-                fields_str = ', '.join(
-                    f'{k}={trunc(v,25)}'
-                    for k, v in rec.items()
-                    if v and k != 'status' and not k.startswith('_')
-                )[:200]
-                scl = 'green' if 'closed' in (status or '').lower() or 'arrived' in (status or '').lower() else 'yellow'
-                html_parts.append(
-                    f'<tr><td class="mono">{html_mod.escape(str(ref))}</td>'
-                    f'<td class="{scl}">{html_mod.escape(str(status))}</td>'
-                    f'<td class="dim" style="font-size:11px">'
-                    f'{html_mod.escape(fields_str)}</td></tr>')
-            html_parts.append('</tbody></table>')
-
-        html_parts.append('</div>')
-
-    # Errors
-    if summary.get('errors'):
-        html_parts.append(
-            '<div class="card"><h2>Errors / Warnings</h2><ul>')
-        for err in summary['errors'][:30]:
-            html_parts.append(
-                f'<li class="dim mono" style="font-size:12px">'
-                f'{html_mod.escape(err)}</li>')
-        html_parts.append('</ul></div>')
-
-    html_parts.append('</div></body></html>')
-
-    with open(HTML_FILE, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(html_parts))
-    return HTML_FILE
-
-
-# ==============================================================
-#  MAIN
-# ==============================================================
-def main():
-    t0 = time.time()
-
-    con.print(Panel.fit(
-        f'[bold yellow]{__product__}[/bold yellow]  |  '
-        f'[bold white]{__module__}[/bold white]  v{__version__}\n'
-        f'[bold cyan]{CLIENT_NAME}[/bold cyan]  |  '
-        f'[dim]{CLIENT_CODE}  |  {ENV_CODE}  |  {DB_NAME}  |  '
-        f'{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S} UTC[/dim]\n'
-        f'[dim]Read-only probe — no data will be created or modified[/dim]',
-        border_style='blue', padding=(0, 2)))
-
-    # ── Preflight ─────────────────────────────────────────────
-    con.print()
-    con.rule('[bold cyan]Preflight[/bold cyan]')
-    con.print()
-
-    if not os.path.exists(INI_PATH):
-        con.print(f'  [red]INI missing: {INI_PATH}[/red]')
-        return
-    con.print(f'  INI:    [green]OK[/green]')
-
-    try:
-        srv = query("SELECT @@SERVERNAME AS s")[0]['s']
-        con.print(f'  DB:     [green]OK[/green]  {srv} / {DB_NAME}')
-    except Exception as e:
-        con.print(f'  DB:     [red]FAIL {e}[/red]')
-        return
-
-    creds = load_credentials()
-    api_base = creds['base_url']
-    con.print(f'  API:    [green]OK[/green]  {creds["tss_username"]}')
-    con.print(f'  Base:   [dim]{api_base}[/dim]')
-    con.print(f'  Env:    [bold yellow]{ENV_CODE}[/bold yellow]')
-
-    os.makedirs(OUTPUT_DIR, exist_ok=True)
-    con.print(f'  Output: [dim]{OUTPUT_DIR}[/dim]')
-
-    api = TssApi(api_base, creds['tss_username'], creds['tss_password'])
-
-    # ── Connectivity Test ─────────────────────────────────────
-    con.print()
-    con.rule('[bold cyan]API Connectivity Test[/bold cyan]')
-    con.print()
-
-    http, result, raw, ms = api.filter_resource(
-        'simplified_frontier_declarations', 'Arrived')
-    if http == 200:
-        refs = extract_refs_from_filter(result)
-        con.print(
-            f'  [green]API responding: HTTP 200  {ms}ms  '
-            f'({len(refs)} SFDs with status "Arrived")[/green]')
-    else:
-        con.print(f'  [red]API test failed: HTTP {http}  {ms}ms[/red]')
+    for col_name, dtype in col_rows:
+        safe = col_name.replace("'","''")
+        null_sql = (
+            f"SELECT COUNT(*) FROM [{schema}].[{table}] "
+            f"WHERE [{safe}] IS NULL"
+        )
+        dist_sql = (
+            f"SELECT COUNT(DISTINCT [{safe}]) FROM [{schema}].[{table}] "
+            f"WHERE [{safe}] IS NOT NULL"
+        )
+        samp_sql = (
+            f"SELECT TOP 3 CAST([{safe}] AS NVARCHAR(80)) "
+            f"FROM [{schema}].[{table}] "
+            f"WHERE [{safe}] IS NOT NULL ORDER BY [{safe}]"
+        )
         try:
-            msg = json.loads(raw).get('result', {}).get('process_message', '')
-            if msg:
-                con.print(f'  [red]{msg}[/red]')
-        except:
-            con.print(f'  [red]{(raw or "")[:200]}[/red]')
-        con.print(f'  [dim]Check credentials in CFG.Credentials '
-                  f'for {CLIENT_CODE}/{ENV_CODE}[/dim]')
-        return
+            _, nr = qry(conn, null_sql); nulls = nr[0][0]
+        except Exception: nulls = 0
+        try:
+            _, dr = qry(conn, dist_sql); distinct = dr[0][0]
+        except Exception: distinct = 0
+        try:
+            _, sr = qry(conn, samp_sql)
+            sample = " | ".join(str(r[0]) for r in sr[:3]) if sr else ""
+        except Exception: sample = ""
 
-    # ── Collection structure ──────────────────────────────────
-    discovery = {}
+        null_pct = round((nulls/total*100) if total else 0, 1)
+        results.append({
+            "col": col_name, "dtype": dtype, "total": total,
+            "nulls": nulls, "null_pct": null_pct,
+            "distinct": distinct, "sample": sample
+        })
+    return results, total
 
-    # ==========================================================
-    #  PHASE 1: ENS Headers
-    # ==========================================================
-    by_status, all_refs = probe_resource(
-        api, 'headers', ENS_STATUSES,
-        'Phase 1 — ENS Headers')
-    samples = read_sample(
-        api, 'headers', all_refs, ENS_READ_FIELDS, 'ENS Headers')
-    discovery['ENS Headers'] = {
-        'resource': 'headers',
-        'by_status': {k: v for k, v in by_status.items()},
-        'total': len(all_refs),
-        'refs': sorted(all_refs),
-        'sample': samples,
-    }
+# ── WRITE PROFILE SHEET ────────────────────────────────────────────────────────
 
-    # ==========================================================
-    #  PHASE 2: SFDs
-    # ==========================================================
-    by_status, all_refs = probe_resource(
-        api, 'simplified_frontier_declarations', SFD_STATUSES,
-        'Phase 2 — Simplified Frontier Declarations')
-    samples = read_sample(
-        api, 'simplified_frontier_declarations', all_refs,
-        SFD_READ_FIELDS, 'SFDs')
-    discovery['SFDs'] = {
-        'resource': 'simplified_frontier_declarations',
-        'by_status': {k: v for k, v in by_status.items()},
-        'total': len(all_refs),
-        'refs': sorted(all_refs),
-        'sample': samples,
-    }
+def write_profile_sheet(ws, profile, table_name, total_rows, tab_colour=NAVY_LITE):
+    sheet_tab_colour(ws, tab_colour)
+    add_banner(ws, f"Column Profile — {table_name}",
+               f"{total_rows:,} rows  ·  {len(profile)} columns  ·  "
+               f"Generated {datetime.utcnow().strftime('%Y-%m-%d %H:%M')} UTC",
+               ncols=8)
 
-    # ==========================================================
-    #  PHASE 3: Supplementary Declarations
-    # ==========================================================
-    by_status, all_refs = probe_resource(
-        api, 'supplementary_declarations', SUP_DEC_STATUSES,
-        'Phase 3 — Supplementary Declarations')
-    samples = read_sample(
-        api, 'supplementary_declarations', all_refs,
-        SUP_DEC_READ_FIELDS, 'Sup Decs')
-    discovery['Supplementary Declarations'] = {
-        'resource': 'supplementary_declarations',
-        'by_status': {k: v for k, v in by_status.items()},
-        'total': len(all_refs),
-        'refs': sorted(all_refs),
-        'sample': samples,
-    }
+    # Column headers
+    hdrs = ["Column", "Data Type", "Total Rows", "Nulls",
+            "Null %", "Distinct Values", "Populated %", "Sample Values (top 3)"]
+    for ci, h in enumerate(hdrs, 1):
+        hdr_cell(ws, 3, ci, h, bg=NAVY)
 
-    # ==========================================================
-    #  PHASE 4: Full Frontier Declarations
-    # ==========================================================
-    by_status, all_refs = probe_resource(
-        api, 'full_frontier_declarations', FFD_STATUSES,
-        'Phase 4 — Full Frontier Declarations')
-    samples = read_sample(
-        api, 'full_frontier_declarations', all_refs,
-        FFD_READ_FIELDS, 'FFDs')
-    discovery['Full Frontier Declarations'] = {
-        'resource': 'full_frontier_declarations',
-        'by_status': {k: v for k, v in by_status.items()},
-        'total': len(all_refs),
-        'refs': sorted(all_refs),
-        'sample': samples,
-    }
+    for ri, row in enumerate(profile, 4):
+        bg = GREY_ROW if ri % 2 == 0 else WHITE
+        null_bg = percent_colour(row["null_pct"])
+        pop_pct = round(100 - row["null_pct"], 1)
 
-    # ==========================================================
-    #  PHASE 5: Internal Market Movements
-    # ==========================================================
-    by_status, all_refs = probe_resource(
-        api, 'internal_market_movements', IMMI_STATUSES,
-        'Phase 5 — Internal Market Movements')
-    samples = read_sample(
-        api, 'internal_market_movements', all_refs,
-        IMMI_READ_FIELDS, 'IMMIs')
-    discovery['Internal Market Movements'] = {
-        'resource': 'internal_market_movements',
-        'by_status': {k: v for k, v in by_status.items()},
-        'total': len(all_refs),
-        'refs': sorted(all_refs),
-        'sample': samples,
-    }
+        data_cell(ws, ri, 1, row["col"],     bg=bg,        bold=True, fg=NAVY_MID)
+        data_cell(ws, ri, 2, row["dtype"],   bg=bg,        fg="555555")
+        data_cell(ws, ri, 3, row["total"],   bg=bg,        h="right")
+        data_cell(ws, ri, 4, row["nulls"],   bg=null_bg,   h="right",
+                  fg="CC0000" if row["nulls"] > 0 else "228B22")
+        c = data_cell(ws, ri, 5, row["null_pct"] / 100, bg=null_bg, h="right",
+                      num_fmt="0.0%")
+        data_cell(ws, ri, 6, row["distinct"], bg=bg,       h="right")
+        data_cell(ws, ri, 7, pop_pct / 100,  bg=bg,        h="right",
+                  num_fmt="0.0%")
+        data_cell(ws, ri, 8, row["sample"],  bg=bg,        wrap=True, fg="444444")
 
-    # ==========================================================
-    #  PHASE 6: GVMS GMRs
-    # ==========================================================
-    by_status, all_refs = probe_resource(
-        api, 'gvms', GVMS_STATUSES,
-        'Phase 6 — GVMS GMRs')
-    # GVMS read uses different params — skip sample reads for now
-    discovery['GVMS GMRs'] = {
-        'resource': 'gvms',
-        'by_status': {k: v for k, v in by_status.items()},
-        'total': len(all_refs),
-        'refs': sorted(all_refs),
-        'sample': [],
-    }
+    ws.column_dimensions["A"].width = 38
+    ws.column_dimensions["B"].width = 16
+    ws.column_dimensions["C"].width = 12
+    ws.column_dimensions["D"].width = 12
+    ws.column_dimensions["E"].width = 10
+    ws.column_dimensions["F"].width = 18
+    ws.column_dimensions["G"].width = 14
+    ws.column_dimensions["H"].width = 52
+    ws.row_dimensions[3].height = 22
+    freeze(ws, row=4, col=1)
 
-    # ==========================================================
-    #  PHASE 7: Permission Grant
-    # ==========================================================
-    con.print()
-    con.rule('[bold cyan]Phase 7 — Permission Grant[/bold cyan]')
-    con.print()
+# ── ENTITY SHEET ──────────────────────────────────────────────────────────────
 
-    # Try to discover the EORI from any declaration we found
-    test_eoris = set()
-    for key, data in discovery.items():
-        for ref, status, rec in data.get('sample', []):
-            for eori_field in ['importer_eori', 'carrier_eori']:
-                eori = rec.get(eori_field)
-                if eori:
-                    test_eoris.add(eori)
+def write_entity_sheet(ws, conn, sql, title, subtitle,
+                       col_headers, col_widths,
+                       tab_colour=NAVY, max_rows=2000):
+    sheet_tab_colour(ws, tab_colour)
+    ncols = len(col_headers)
+    add_banner(ws, title, subtitle, ncols=ncols)
+    for ci, h in enumerate(col_headers, 1):
+        hdr_cell(ws, 3, ci, h, bg=NAVY)
 
-    permissions = []
-    if test_eoris:
-        con.print(f'  [dim]Testing {len(test_eoris)} discovered EORIs...[/dim]')
-        for eori in sorted(test_eoris)[:5]:
-            http, result, raw, ms = api.check_permission(eori)
-            if http == 200 and result:
-                perms = result.get('permissions', [])
-                con.print(
-                    f'  [cyan]{eori}[/cyan]  '
-                    f'[green]{len(perms)} permission(s)[/green]  {ms}ms')
-                permissions.append({
-                    'eori': eori, 'permissions': perms})
-            else:
-                con.print(
-                    f'  [dim]{eori}  HTTP {http}  {ms}ms[/dim]')
-    else:
-        con.print(f'  [yellow]No EORIs discovered from samples — '
-                  f'skipping permission check[/yellow]')
+    _, rows = qry(conn, sql)
+    for ri, row in enumerate(rows[:max_rows], 4):
+        bg = GREY_ROW if ri % 2 == 0 else WHITE
+        for ci, val in enumerate(row, 1):
+            h = "right" if isinstance(val, (int, float)) else "left"
+            data_cell(ws, ri, ci, val, bg=bg, h=h)
 
-    discovery['Permission Grants'] = {
-        'resource': 'permission_grant',
-        'by_status': {},
-        'total': len(permissions),
-        'refs': [],
-        'sample': [],
-        'permissions': permissions,
-    }
+    for ci, w in enumerate(col_widths, 1):
+        ws.column_dimensions[get_column_letter(ci)].width = w
+    ws.row_dimensions[3].height = 22
+    freeze(ws, row=4, col=1)
+    return len(rows)
 
-    # ==========================================================
-    #  PHASE 8: Cross-Reference Summary
-    # ==========================================================
-    con.print()
-    con.rule('[bold cyan]Phase 8 — Cross-Reference[/bold cyan]')
-    con.print()
+# ══════════════════════════════════════════════════════════════════════════════
+#  MAIN
+# ══════════════════════════════════════════════════════════════════════════════
 
-    # Count unique EORIs across all samples
-    all_eoris = set()
-    for key, data in discovery.items():
-        for ref, status, rec in data.get('sample', []):
-            for k, v in rec.items():
-                if 'eori' in k.lower() and v:
-                    all_eoris.add(v)
+def main():
+    print(f"Connecting to database...")
+    conn = get_conn()
+    print("Connected.")
 
-    con.print(f'  Unique EORIs discovered:  [cyan]{len(all_eoris)}[/cyan]')
-    for eori in sorted(all_eoris):
-        con.print(f'    [dim]{eori}[/dim]')
+    Path(OUTPUT_DIR).mkdir(parents=True, exist_ok=True)
+    out_path = os.path.join(OUTPUT_DIR, OUTPUT_FILE)
 
-    # ==========================================================
-    #  PHASE 9: Output + Summary
-    # ==========================================================
-    elapsed = time.time() - t0
+    wb = Workbook()
+    wb.remove(wb.active)   # remove default sheet
 
-    summary = {
-        'product': __product__,
-        'module': __module__,
-        'version': __version__,
-        'generated': datetime.now(timezone.utc).isoformat(),
-        'client': CLIENT_CODE,
-        'client_name': CLIENT_NAME,
-        'env': ENV_CODE,
-        'api_base': api_base,
-        'api_calls': api.total_calls,
-        'elapsed': elapsed,
-        'errors': api.errors,
-        'totals': {
-            k: v['total'] for k, v in discovery.items()
-        },
-        'eoris': sorted(all_eoris),
-    }
+    # ── 1. OVERVIEW ───────────────────────────────────────────────────────────
+    print("Building: Overview...")
+    ws = wb.create_sheet("Overview")
+    sheet_tab_colour(ws, NAVY)
+    add_banner(ws, "Data Model Overview",
+               f"Fusion_Flow_Birkdale  ·  Schema: init  ·  "
+               f"Generated {datetime.utcnow().strftime('%Y-%m-%d %H:%M')} UTC",
+               ncols=8)
 
-    # ── JSON ──────────────────────────────────────────────────
-    con.print()
-    con.rule('[bold cyan]Output Files[/bold cyan]')
-    con.print()
+    # Table inventory
+    section_title(ws, 4, 1, "  Table Inventory", span=8)
+    inv_hdrs = ["Table", "Schema", "Rows", "Columns",
+                "PK Column", "Description", "Stage", "Status"]
+    for ci, h in enumerate(inv_hdrs, 1):
+        hdr_cell(ws, 5, ci, h)
 
-    # Serialise (strip raw result dicts from samples for JSON)
-    json_discovery = {}
-    for key, data in discovery.items():
-        json_discovery[key] = {
-            'resource': data['resource'],
-            'by_status': {
-                s: len(refs) for s, refs in data.get('by_status', {}).items()
-            },
-            'total': data['total'],
-            'refs': data.get('refs', []),
-            'sample': [
-                {'reference': ref, 'status': status,
-                 'fields': {k: str(v)[:200] for k, v in rec.items()
-                            if v and not k.startswith('_')}}
-                for ref, status, rec in data.get('sample', [])
-            ],
-        }
-        if 'permissions' in data:
-            json_discovery[key]['permissions'] = data['permissions']
+    tables = [
+        ("ENS_Queue",             "init", "ens_reference",           "ENS reference queue from Phase 1 CSV seed",            "Phase 1",  "init"),
+        ("ENS_Headers",           "init", "ens_reference",           "Full ENS Declaration Header — 16 API fields",          "Phase 2",  "Complete"),
+        ("Consignment_Header_TSS","init", "consignment_reference",   "Consignment index from TSS portal CSV export",         "Phase 1b", "Complete"),
+        ("Consignment_Detail_TSS","init", "consignment_reference",   "Full consignment detail — 68 API fields",              "Phase 3",  "Complete"),
+        ("Goods_Lookup_TSS",      "init", "goods_id",                "Goods ID index (lookup step) per consignment",         "Phase 4a", "Complete"),
+        ("Goods_Detail_TSS",      "init", "goods_id",                "Full goods line detail — 38 fields + 7 nested arrays", "Phase 4b", "Complete"),
+    ]
 
-    json_out = {'metadata': summary, 'discovery': json_discovery}
-    with open(JSON_FILE, 'w', encoding='utf-8') as f:
-        json.dump(json_out, f, indent=2, default=str, ensure_ascii=False)
-    con.print(f'  JSON:  [green]{JSON_FILE}[/green]')
+    row_counts = {}
+    col_counts = {}
+    for ri, (tbl, sch, pk, desc, stage, status) in enumerate(tables, 6):
+        bg = GREY_ROW if ri % 2 == 0 else WHITE
+        try:
+            _, cr = qry(conn, f"SELECT COUNT(*) FROM [{sch}].[{tbl}]")
+            rc = cr[0][0]
+        except Exception: rc = 0
+        try:
+            _, ccr = qry(conn, f"""
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+                WHERE TABLE_SCHEMA='{sch}' AND TABLE_NAME='{tbl}'""")
+            cc = ccr[0][0]
+        except Exception: cc = 0
+        row_counts[tbl] = rc
+        col_counts[tbl] = cc
 
-    # ── HTML ──────────────────────────────────────────────────
-    html_path = write_html(discovery, summary)
-    con.print(f'  HTML:  [green]{html_path}[/green]')
+        status_bg = GREEN_OK if status in ("Complete","init") else YELLOW_W
+        data_cell(ws, ri, 1, f"init.{tbl}", bg=bg, bold=True, fg=NAVY_MID)
+        data_cell(ws, ri, 2, sch,   bg=bg)
+        data_cell(ws, ri, 3, rc,    bg=bg, h="right")
+        data_cell(ws, ri, 4, cc,    bg=bg, h="right")
+        data_cell(ws, ri, 5, pk,    bg=bg, fg="555555")
+        data_cell(ws, ri, 6, desc,  bg=bg, wrap=True)
+        data_cell(ws, ri, 7, stage, bg=bg)
+        data_cell(ws, ri, 8, status, bg=status_bg, h="center",
+                  bold=True, fg=NAVY_MID)
 
-    # ── Summary Table ─────────────────────────────────────────
-    con.print()
-    con.rule('[bold yellow]Probe Complete[/bold yellow]')
-    con.print()
+    # Relationship map
+    rn = len(tables) + 8
+    section_title(ws, rn, 1, "  Entity Relationship — Link Map", span=8, bg=NAVY_MID)
+    rn += 1
+    links = [
+        ("ENS_Queue",             "ens_reference",           "→", "ENS_Headers",             "ens_reference",           "1 : 1"),
+        ("ENS_Headers",           "ens_reference",           "→", "Consignment_Header_TSS",  "ens_reference",           "1 : N"),
+        ("Consignment_Header_TSS","consignment_reference",   "→", "Consignment_Detail_TSS",  "consignment_reference",   "1 : 1"),
+        ("Consignment_Detail_TSS","consignment_reference",   "→", "Goods_Lookup_TSS",        "consignment_reference",   "1 : N"),
+        ("Goods_Lookup_TSS",      "goods_id",                "→", "Goods_Detail_TSS",        "goods_id",                "1 : 1"),
+    ]
+    lnk_hdrs = ["Parent Table", "Parent Key", "", "Child Table", "Child Key", "Cardinality"]
+    for ci, h in enumerate(lnk_hdrs, 1):
+        hdr_cell(ws, rn, ci, h)
+    rn += 1
+    for ri2, (pt, pk2, arr, ct, ck, card) in enumerate(links, rn):
+        bg = GREY_ROW if ri2 % 2 == 0 else WHITE
+        data_cell(ws, ri2, 1, f"init.{pt}", bg=bg, bold=True, fg=NAVY_MID)
+        data_cell(ws, ri2, 2, pk2,    bg=bg, fg="555555")
+        data_cell(ws, ri2, 3, "→",    bg=AMBER_LT, h="center", bold=True, fg=NAVY)
+        data_cell(ws, ri2, 4, f"init.{ct}", bg=bg, bold=True, fg=NAVY_MID)
+        data_cell(ws, ri2, 5, ck,     bg=bg, fg="555555")
+        data_cell(ws, ri2, 6, card,   bg=TEAL_LT, h="center", bold=True, fg=NAVY)
 
-    tbl = Table(
-        box=box.ROUNDED,
-        title=f'[bold]{CLIENT_NAME} ({CLIENT_CODE}) — '
-              f'{ENV_CODE} Test Environment Probe[/bold]',
-        border_style='green')
-    tbl.add_column('Resource', style='cyan', min_width=38)
-    tbl.add_column('Refs Found', justify='right', style='green')
+    ws.column_dimensions["A"].width = 32
+    ws.column_dimensions["B"].width = 28
+    ws.column_dimensions["C"].width = 5
+    ws.column_dimensions["D"].width = 32
+    ws.column_dimensions["E"].width = 28
+    ws.column_dimensions["F"].width = 14
+    ws.column_dimensions["G"].width = 20
+    ws.column_dimensions["H"].width = 14
+    freeze(ws, row=6, col=1)
 
-    for key, data in discovery.items():
-        total = data['total']
-        style = '[bold green]' if total > 0 else '[dim]'
-        tbl.add_row(key, f'{style}{total}[/]')
+    # ── 2-6. PROFILE SHEETS ───────────────────────────────────────────────────
+    profile_defs = [
+        ("ENS_Headers",           "ENS_Headers",           NAVY_LITE),
+        ("Consignment_Hdr",       "Consignment_Header_TSS",NAVY_MID),
+        ("Consignment_Dtl",       "Consignment_Detail_TSS",NAVY),
+        ("Goods_Lookup",          "Goods_Lookup_TSS",      TEAL),
+        ("Goods_Detail",          "Goods_Detail_TSS",      "1A7A4A"),
+    ]
+    for sheet_name, tbl_name, tc in profile_defs:
+        print(f"Building: {sheet_name} profile...")
+        ws2 = wb.create_sheet(sheet_name)
+        prof, total = profile_table(conn, "init", tbl_name)
+        write_profile_sheet(ws2, prof, tbl_name, total, tab_colour=tc)
 
-    tbl.add_row('')
-    tbl.add_row('[bold]Unique EORIs[/bold]', str(len(all_eoris)))
-    tbl.add_row('')
-    tbl.add_row('[bold]Total API Calls[/bold]',
-                f'[bold]{api.total_calls}[/bold]')
-    tbl.add_row('Runtime', f'{elapsed:.0f}s')
-    rate = api.total_calls / elapsed if elapsed > 0 else 0
-    tbl.add_row('Throughput', f'{rate:.1f} calls/s')
-    tbl.add_row('')
-    tbl.add_row('JSON', JSON_FILE)
-    tbl.add_row('HTML', HTML_FILE)
+    # ── 7. CONSIGNORS ─────────────────────────────────────────────────────────
+    print("Building: Consignors...")
+    ws = wb.create_sheet("Consignors")
+    consignor_sql = """
+        SELECT
+            ISNULL(d.consignor_eori,'(no EORI)')              AS consignor_eori,
+            ISNULL(d.consignor_name,'(no name)')              AS consignor_name,
+            ISNULL(d.consignor_country,'')                    AS country,
+            ISNULL(d.consignor_city,'')                       AS city,
+            ISNULL(d.consignor_postcode,'')                   AS postcode,
+            COUNT(DISTINCT d.consignment_reference)           AS shipments,
+            COUNT(DISTINCT h.ens_reference)                   AS ens_movements,
+            ISNULL(SUM(TRY_CAST(d.gross_mass_kg AS FLOAT)),0) AS total_kg
+        FROM  init.Consignment_Detail_TSS d
+        LEFT JOIN init.Consignment_Header_TSS h
+               ON h.consignment_reference = d.consignment_reference
+        GROUP BY d.consignor_eori, d.consignor_name,
+                 d.consignor_country, d.consignor_city, d.consignor_postcode
+        ORDER BY shipments DESC
+    """
+    n = write_entity_sheet(
+        ws, conn, consignor_sql,
+        "Consignors", "Distinct consignor entities across all consignments",
+        ["Consignor EORI","Consignor Name","Country","City","Postcode",
+         "Shipments","ENS Movements","Total KG"],
+        [22, 38, 10, 20, 12, 12, 14, 14],
+        tab_colour="C0392B"
+    )
+    section_title(ws, 3 + n + 2, 1, f"  {n} distinct consignor entities", span=8)
 
-    if api.errors:
-        tbl.add_row('')
-        tbl.add_row('[red]Errors / Warnings[/red]',
-                    f'[red]{len(api.errors)}[/red]')
+    # ── 8. CONSIGNEES ─────────────────────────────────────────────────────────
+    print("Building: Consignees...")
+    ws = wb.create_sheet("Consignees")
+    consignee_sql = """
+        SELECT
+            ISNULL(consignee_eori,'(no EORI)')         AS consignee_eori,
+            ISNULL(consignee_name,'(no name)')         AS consignee_name,
+            ISNULL(consignee_country,'')               AS country,
+            ISNULL(consignee_city,'')                  AS city,
+            ISNULL(consignee_postcode,'')              AS postcode,
+            COUNT(DISTINCT consignment_reference)      AS shipments,
+            ISNULL(SUM(TRY_CAST(gross_mass_kg AS FLOAT)),0) AS total_kg
+        FROM init.Consignment_Detail_TSS
+        GROUP BY consignee_eori,consignee_name,
+                 consignee_country,consignee_city,consignee_postcode
+        ORDER BY shipments DESC
+    """
+    n = write_entity_sheet(
+        ws, conn, consignee_sql,
+        "Consignees", "Distinct consignee entities — delivery destinations in NI",
+        ["Consignee EORI","Consignee Name","Country","City","Postcode",
+         "Shipments","Total KG"],
+        [22, 38, 10, 22, 12, 12, 14],
+        tab_colour="8E44AD"
+    )
 
-    con.print(tbl)
+    # ── 9. IMPORTERS ──────────────────────────────────────────────────────────
+    print("Building: Importers...")
+    ws = wb.create_sheet("Importers")
+    importer_sql = """
+        SELECT
+            ISNULL(d.importer_eori,'(no EORI)')             AS importer_eori,
+            ISNULL(d.importer_name,'(no name)')             AS importer_name,
+            ISNULL(d.importer_country,'')                   AS country,
+            ISNULL(d.importer_city,'')                      AS city,
+            ISNULL(d.importer_parent_organisation_eori,'')  AS parent_org_eori,
+            COUNT(DISTINCT d.consignment_reference)         AS consignments,
+            COUNT(DISTINCT h.ens_reference)                 AS ens_movements
+        FROM  init.Consignment_Detail_TSS d
+        LEFT JOIN init.Consignment_Header_TSS h
+               ON h.consignment_reference = d.consignment_reference
+        GROUP BY d.importer_eori, d.importer_name,
+                 d.importer_country, d.importer_city,
+                 d.importer_parent_organisation_eori
+        ORDER BY consignments DESC
+    """
+    write_entity_sheet(
+        ws, conn, importer_sql,
+        "Importers", "Distinct importer EORIs — legally responsible for customs",
+        ["Importer EORI","Importer Name","Country","City","Parent Org EORI",
+         "Consignments","ENS Movements"],
+        [22, 38, 10, 22, 22, 14, 14],
+        tab_colour="1E8BC3"
+    )
 
-    # ── Verdict ───────────────────────────────────────────────
-    con.print()
-    total_all = sum(d['total'] for d in discovery.values())
-    if total_all > 0:
-        con.print(
-            f'  [bold green]Data found![/bold green]  '
-            f'{total_all} total declaration references across '
-            f'{sum(1 for d in discovery.values() if d["total"] > 0)} '
-            f'resource types.')
-        con.print(
-            f'  [dim]Next: populate BRK schema tables from discovered refs, '
-            f'or create new test declarations.[/dim]')
-    else:
-        con.print(
-            f'  [bold yellow]Clean slate.[/bold yellow]  '
-            f'No existing declarations found for {CLIENT_CODE}/{ENV_CODE}.')
-        con.print(
-            f'  [dim]This account is ready for fresh test data. '
-            f'Use the Job upload scripts to create declarations.[/dim]')
+    # ── 10. EXPORTERS ─────────────────────────────────────────────────────────
+    print("Building: Exporters...")
+    ws = wb.create_sheet("Exporters")
+    exporter_sql = """
+        SELECT
+            ISNULL(exporter_eori,'(no EORI)')          AS exporter_eori,
+            ISNULL(exporter_name,'(no name)')          AS exporter_name,
+            ISNULL(exporter_country,'')                AS country,
+            ISNULL(exporter_city,'')                   AS city,
+            COUNT(DISTINCT consignment_reference)      AS consignments
+        FROM init.Consignment_Detail_TSS
+        GROUP BY exporter_eori,exporter_name,exporter_country,exporter_city
+        ORDER BY consignments DESC
+    """
+    write_entity_sheet(
+        ws, conn, exporter_sql,
+        "Exporters", "Distinct exporter EORIs",
+        ["Exporter EORI","Exporter Name","Country","City","Consignments"],
+        [22, 38, 10, 22, 14],
+        tab_colour="27AE60"
+    )
 
-    con.print()
-    con.print(
-        f'  [dim]{__product__} v{__version__} — {__module__} — '
-        f'{CLIENT_NAME} — Synovia Digital Ltd[/dim]')
-    con.print()
+    # ── 11. BUYERS & SELLERS ──────────────────────────────────────────────────
+    print("Building: Buyers_Sellers...")
+    ws = wb.create_sheet("Buyers_Sellers")
+    bs_sql = """
+        SELECT
+            ISNULL(buyer_eori,'(no EORI)')             AS buyer_eori,
+            ISNULL(buyer_name,'(no name)')             AS buyer_name,
+            buyer_same_as_importer,
+            ISNULL(seller_eori,'(no EORI)')            AS seller_eori,
+            ISNULL(seller_name,'(no name)')            AS seller_name,
+            seller_same_as_exporter,
+            COUNT(*)                                   AS consignments
+        FROM init.Consignment_Detail_TSS
+        GROUP BY buyer_eori,buyer_name,buyer_same_as_importer,
+                 seller_eori,seller_name,seller_same_as_exporter
+        ORDER BY consignments DESC
+    """
+    write_entity_sheet(
+        ws, conn, bs_sql,
+        "Buyers & Sellers", "Buyer/seller EORI breakdown",
+        ["Buyer EORI","Buyer Name","Buyer=Importer?",
+         "Seller EORI","Seller Name","Seller=Exporter?","Consignments"],
+        [22, 32, 16, 22, 32, 18, 14],
+        tab_colour="E67E22"
+    )
 
+    # ── 12. GOODS COMMODITY ────────────────────────────────────────────────────
+    print("Building: Goods_Commodity...")
+    ws = wb.create_sheet("Goods_Commodity")
+    goods_sql = """
+        SELECT
+            ISNULL(g.commodity_code,'(none)')          AS commodity_code,
+            ISNULL(g.goods_description,'')             AS goods_description,
+            ISNULL(g.controlled_goods,'')              AS controlled_goods,
+            ISNULL(g.country_of_origin,'')             AS country_of_origin,
+            ISNULL(g.additional_procedure_code,'')     AS apc,
+            COUNT(*)                                   AS goods_lines,
+            ISNULL(SUM(TRY_CAST(g.number_of_packages AS INT)),0)   AS total_packages,
+            ISNULL(SUM(TRY_CAST(g.gross_mass_kg AS FLOAT)),0)      AS total_kg,
+            ISNULL(AVG(TRY_CAST(g.gross_mass_kg AS FLOAT)),0)      AS avg_kg,
+            ISNULL(SUM(TRY_CAST(g.item_invoice_amount AS FLOAT)),0) AS total_invoice_value
+        FROM init.Goods_Detail_TSS g
+        GROUP BY g.commodity_code,g.goods_description,
+                 g.controlled_goods,g.country_of_origin,
+                 g.additional_procedure_code
+        ORDER BY goods_lines DESC
+    """
+    write_entity_sheet(
+        ws, conn, goods_sql,
+        "Goods — Commodity Analysis",
+        "Commodity code frequency, mass and invoice value across all goods lines",
+        ["Commodity Code","Goods Description","Controlled","Country of Origin",
+         "APC","Goods Lines","Total Packages","Total KG","Avg KG","Total Invoice Value"],
+        [16, 40, 12, 16, 8, 12, 16, 14, 12, 20],
+        tab_colour="2ECC71"
+    )
 
-if __name__ == '__main__':
+    # ── 13. MOVEMENT TIMELINE ─────────────────────────────────────────────────
+    print("Building: Movement_Timeline...")
+    ws = wb.create_sheet("Movement_Timeline")
+    sheet_tab_colour(ws, AMBER)
+    timeline_sql = """
+        SELECT
+            LEFT(arrival_date_time, 10)                AS arrival_date,
+            LEFT(arrival_date_time, 7)                 AS yr_month,
+            LEFT(arrival_date_time, 4)                 AS yr,
+            COUNT(DISTINCT h.ens_reference)            AS ens_movements,
+            COUNT(DISTINCT c.consignment_reference)    AS consignments,
+            ISNULL(SUM(TRY_CAST(d.gross_mass_kg AS FLOAT)),0)  AS total_kg,
+            ISNULL(SUM(TRY_CAST(d.goods_count AS INT)),0)      AS goods_lines
+        FROM init.ENS_Headers h
+        JOIN init.Consignment_Header_TSS c ON c.ens_reference = h.ens_reference
+        JOIN init.Consignment_Detail_TSS d ON d.consignment_reference = c.consignment_reference
+        WHERE h.arrival_date_time IS NOT NULL
+        GROUP BY LEFT(arrival_date_time,10),
+                 LEFT(arrival_date_time,7),
+                 LEFT(arrival_date_time,4)
+        ORDER BY arrival_date
+    """
+    add_banner(ws, "Movement Timeline",
+               "Daily / monthly / annual movement volumes — from ENS arrival_date_time",
+               ncols=7)
+    hdrs = ["Arrival Date","Year-Month","Year","ENS Movements",
+            "Consignments","Total KG","Goods Lines"]
+    for ci, h in enumerate(hdrs, 1):
+        hdr_cell(ws, 3, ci, h, bg=NAVY)
+    _, tl_rows = qry(conn, timeline_sql)
+    for ri, row in enumerate(tl_rows, 4):
+        bg = GREY_ROW if ri % 2 == 0 else WHITE
+        for ci, val in enumerate(row, 1):
+            h = "right" if isinstance(val, (int, float)) else "left"
+            data_cell(ws, ri, ci, val, bg=bg, h=h)
+    ws.column_dimensions["A"].width = 16
+    ws.column_dimensions["B"].width = 14
+    ws.column_dimensions["C"].width = 8
+    ws.column_dimensions["D"].width = 16
+    ws.column_dimensions["E"].width = 14
+    ws.column_dimensions["F"].width = 14
+    ws.column_dimensions["G"].width = 14
+    freeze(ws, row=4, col=1)
+
+    # Monthly summary
+    month_sql = """
+        SELECT
+            LEFT(h.arrival_date_time,7)                AS yr_month,
+            COUNT(DISTINCT h.ens_reference)            AS ens_movements,
+            COUNT(DISTINCT c.consignment_reference)    AS consignments,
+            ISNULL(SUM(TRY_CAST(d.gross_mass_kg AS FLOAT)),0) AS total_kg
+        FROM init.ENS_Headers h
+        JOIN init.Consignment_Header_TSS c ON c.ens_reference = h.ens_reference
+        JOIN init.Consignment_Detail_TSS d ON d.consignment_reference = c.consignment_reference
+        WHERE h.arrival_date_time IS NOT NULL
+        GROUP BY LEFT(h.arrival_date_time,7)
+        ORDER BY yr_month
+    """
+
+    # ── 14. RELATIONSHIPS ─────────────────────────────────────────────────────
+    print("Building: Relationships...")
+    ws = wb.create_sheet("Relationships")
+    sheet_tab_colour(ws, NAVY_MID)
+    add_banner(ws, "Relationship Health",
+               "FK join match rates across all table links", ncols=7)
+    hdr_cell(ws, 3, 1, "Join",         bg=NAVY)
+    hdr_cell(ws, 3, 2, "Parent Table", bg=NAVY)
+    hdr_cell(ws, 3, 3, "Child Table",  bg=NAVY)
+    hdr_cell(ws, 3, 4, "Parent Rows",  bg=NAVY)
+    hdr_cell(ws, 3, 5, "Matched",      bg=NAVY)
+    hdr_cell(ws, 3, 6, "Orphans",      bg=NAVY)
+    hdr_cell(ws, 3, 7, "Match %",      bg=NAVY)
+
+    rel_checks = [
+        ("ENS→Consignment_Hdr",
+         "SELECT COUNT(*) FROM init.ENS_Headers h JOIN init.Consignment_Header_TSS c ON c.ens_reference=h.ens_reference",
+         "SELECT COUNT(*) FROM init.ENS_Headers"),
+        ("Consignment_Hdr→Detail",
+         "SELECT COUNT(*) FROM init.Consignment_Header_TSS h JOIN init.Consignment_Detail_TSS d ON d.consignment_reference=h.consignment_reference",
+         "SELECT COUNT(*) FROM init.Consignment_Header_TSS"),
+        ("Consignment_Dtl→Goods_Lookup",
+         "SELECT COUNT(DISTINCT d.consignment_reference) FROM init.Consignment_Detail_TSS d JOIN init.Goods_Lookup_TSS g ON g.consignment_reference=d.consignment_reference",
+         "SELECT COUNT(*) FROM init.Consignment_Detail_TSS"),
+        ("Goods_Lookup→Goods_Detail",
+         "SELECT COUNT(*) FROM init.Goods_Lookup_TSS l JOIN init.Goods_Detail_TSS d ON d.goods_id=l.goods_id",
+         "SELECT COUNT(*) FROM init.Goods_Lookup_TSS"),
+    ]
+
+    for ri, (label, match_sql, parent_sql) in enumerate(rel_checks, 4):
+        bg = GREY_ROW if ri % 2 == 0 else WHITE
+        try:
+            _, mr = qry(conn, match_sql);  matched = mr[0][0]
+            _, pr = qry(conn, parent_sql); parent  = pr[0][0]
+            orphans = parent - matched
+            pct     = matched / parent if parent else 0
+        except Exception:
+            matched = parent = orphans = 0; pct = 0
+        pct_bg = GREEN_OK if pct >= 0.99 else (YELLOW_W if pct >= 0.9 else RED_WARN)
+        data_cell(ws, ri, 1, label,   bg=bg, bold=True, fg=NAVY_MID)
+        data_cell(ws, ri, 2, label.split("→")[0], bg=bg)
+        data_cell(ws, ri, 3, label.split("→")[1], bg=bg)
+        data_cell(ws, ri, 4, parent,  bg=bg,    h="right")
+        data_cell(ws, ri, 5, matched, bg=GREEN_OK, h="right", bold=True)
+        data_cell(ws, ri, 6, orphans, bg=RED_WARN if orphans > 0 else GREEN_OK,
+                  h="right", fg="CC0000" if orphans > 0 else "228B22")
+        data_cell(ws, ri, 7, pct,     bg=pct_bg, h="right", num_fmt="0.0%", bold=True)
+
+    for ci, w in enumerate([28,24,24,14,14,14,12], 1):
+        ws.column_dimensions[get_column_letter(ci)].width = w
+    freeze(ws, row=4, col=1)
+
+    # ── 15. DATA QUALITY HEATMAP ──────────────────────────────────────────────
+    print("Building: Data_Quality...")
+    ws = wb.create_sheet("Data_Quality")
+    sheet_tab_colour(ws, "E74C3C")
+    add_banner(ws, "Data Quality Heatmap",
+               "Null % per column per table — green=0% null, red=high null", ncols=10)
+    section_title(ws, 3, 1, "  Table Summary — Null Rates", span=5, bg=NAVY_MID)
+
+    dq_hdrs = ["Table","Total Rows","Total Cols","Cols with Nulls",
+               "Fully Populated Cols","Avg Null %"]
+    for ci, h in enumerate(dq_hdrs, 1):
+        hdr_cell(ws, 4, ci, h)
+
+    prof_tables = [
+        ("ENS_Headers",           "init"),
+        ("Consignment_Header_TSS","init"),
+        ("Consignment_Detail_TSS","init"),
+        ("Goods_Lookup_TSS",      "init"),
+        ("Goods_Detail_TSS",      "init"),
+    ]
+
+    dq_row = 5
+    for tbl, sch in prof_tables:
+        prof, total = profile_table(conn, sch, tbl)
+        cols_with_null  = sum(1 for p in prof if p["nulls"] > 0)
+        cols_full       = sum(1 for p in prof if p["nulls"] == 0)
+        avg_null        = sum(p["null_pct"] for p in prof) / len(prof) if prof else 0
+        bg = GREY_ROW if dq_row % 2 == 0 else WHITE
+        avg_bg = percent_colour(avg_null)
+        data_cell(ws, dq_row, 1, f"init.{tbl}", bg=bg, bold=True, fg=NAVY_MID)
+        data_cell(ws, dq_row, 2, total,           bg=bg, h="right")
+        data_cell(ws, dq_row, 3, len(prof),       bg=bg, h="right")
+        data_cell(ws, dq_row, 4, cols_with_null,  bg=RED_WARN if cols_with_null > 0 else GREEN_OK, h="right")
+        data_cell(ws, dq_row, 5, cols_full,       bg=GREEN_OK, h="right")
+        data_cell(ws, dq_row, 6, avg_null/100,    bg=avg_bg, h="right", num_fmt="0.0%")
+        dq_row += 1
+
+    # Per-column heatmap for Consignment_Detail_TSS (most interesting)
+    dq_row += 2
+    section_title(ws, dq_row, 1,
+                  "  Null % Heatmap — init.Consignment_Detail_TSS",
+                  span=5, bg=NAVY)
+    dq_row += 1
+    for ci, h in enumerate(["Column","Data Type","Nulls","Null %","Populated %"],1):
+        hdr_cell(ws, dq_row, ci, h)
+    dq_row += 1
+
+    prof_cdt, _ = profile_table(conn, "init", "Consignment_Detail_TSS")
+    for p in sorted(prof_cdt, key=lambda x: -x["null_pct"]):
+        bg_row = percent_colour(p["null_pct"])
+        data_cell(ws, dq_row, 1, p["col"],      bg=bg_row, bold=(p["null_pct"]==0))
+        data_cell(ws, dq_row, 2, p["dtype"],    bg=bg_row)
+        data_cell(ws, dq_row, 3, p["nulls"],    bg=bg_row, h="right")
+        data_cell(ws, dq_row, 4, p["null_pct"]/100, bg=bg_row, h="right", num_fmt="0.0%")
+        data_cell(ws, dq_row, 5, (100-p["null_pct"])/100, bg=bg_row, h="right", num_fmt="0.0%")
+        dq_row += 1
+
+    ws.column_dimensions["A"].width = 40
+    ws.column_dimensions["B"].width = 18
+    ws.column_dimensions["C"].width = 14
+    ws.column_dimensions["D"].width = 12
+    ws.column_dimensions["E"].width = 14
+    freeze(ws, row=5, col=1)
+
+    # ── SAVE ──────────────────────────────────────────────────────────────────
+    print(f"Saving to {out_path}...")
+    wb.save(out_path)
+    print(f"\n✓ Report saved: {out_path}")
+    print(f"  Sheets:  {len(wb.sheetnames)}")
+    for s in wb.sheetnames:
+        print(f"    • {s}")
+
+if __name__ == "__main__":
     main()

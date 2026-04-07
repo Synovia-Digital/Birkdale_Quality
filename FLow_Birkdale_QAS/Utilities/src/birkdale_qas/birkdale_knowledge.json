@@ -1,0 +1,145 @@
+{
+  "template_name": "BIRKDALE_PACKING_LIST_SCAN_V2",
+  "known_header_defaults": {
+    "trade_terms": "DDP",
+    "credit_terms": "30 Days",
+    "carrier": "Primeline",
+    "reason_for_export": "Commercial",
+    "terms_of_trade": "Permanent"
+  },
+  "known_parties": {
+    "consignor": {
+      "name": "Birkdale Sales",
+      "address_lines": [
+        "Granville House",
+        "The Heights Business Park",
+        "Ibstone Road",
+        "Buckinghamshire",
+        "HP14 3BG",
+        "United Kingdom"
+      ],
+      "eori_no": "GB379692092000"
+    },
+    "consignee": {
+      "name": "Birkdale Sales (Ireland) (UCO)",
+      "address_lines": [
+        "28 Stephenstown Industrial Park",
+        "Balbriggan",
+        "Co Dublin",
+        "K32 RX03",
+        "Ireland"
+      ],
+      "eori_no": "IE3659733CH"
+    }
+  },
+  "table_columns": [
+    "full_code",
+    "st_code",
+    "description",
+    "location",
+    "qty",
+    "uom",
+    "gross_weight_kg",
+    "net_weight_kg",
+    "line_value_gbp",
+    "country_code"
+  ],
+  "common_uom_values": [
+    "Each",
+    "Box of 5",
+    "Box of 10",
+    "Box of 20",
+    "Box of 25",
+    "Box of 50",
+    "Box of 100",
+    "Box of 200",
+    "Pack",
+    "Packs",
+    "PAIR",
+    "Pairs",
+    "SET",
+    "Set",
+    "Meters",
+    "Bag of 16"
+  ],
+  "common_location_values": [
+    "CV"
+  ],
+  "common_country_codes": [
+    "GB",
+    "IN",
+    "CN",
+    "VN",
+    "TR",
+    "CH",
+    "TW",
+    "IT",
+    "DE",
+    "PL",
+    "IE"
+  ],
+  "invoice_pattern": "CV\\d{8}",
+  "zones": {
+    "header_left": [
+      0.03,
+      0.05,
+      0.23,
+      0.16
+    ],
+    "consignee_left": [
+      0.03,
+      0.16,
+      0.24,
+      0.28
+    ],
+    "header_totals": [
+      0.45,
+      0.07,
+      0.66,
+      0.16
+    ],
+    "deliver_to": [
+      0.44,
+      0.16,
+      0.67,
+      0.28
+    ],
+    "table_header": [
+      0.02,
+      0.27,
+      0.73,
+      0.31
+    ],
+    "line_table": [
+      0.02,
+      0.3,
+      0.74,
+      0.7
+    ],
+    "footer_text": [
+      0.02,
+      0.68,
+      0.72,
+      0.83
+    ],
+    "signature": [
+      0.22,
+      0.72,
+      0.52,
+      0.88
+    ],
+    "legal_footer": [
+      0.18,
+      0.93,
+      0.71,
+      0.985
+    ]
+  },
+  "validation_tolerances": {
+    "gross_weight_abs_kg": 25.0,
+    "net_weight_abs_kg": 25.0,
+    "value_abs_gbp": 25.0,
+    "value_rel_pct": 0.03
+  },
+  "ignore_non_scan": true
+}

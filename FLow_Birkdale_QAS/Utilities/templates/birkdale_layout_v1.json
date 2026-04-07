@@ -1,0 +1,139 @@
+{
+  "template_name": "BIRKDALE_PACKING_LIST_V1",
+  "description": "Normalized regions of interest for the observed single-page scanned BIRKDALE packing list layout.",
+  "page_constraints": {
+    "expected_pages": 1,
+    "expected_aspect_ratio": 0.75,
+    "rotation_tolerance_degrees": 2.0
+  },
+  "zones": {
+    "header_left": {
+      "x": 0.04,
+      "y": 0.055,
+      "w": 0.185,
+      "h": 0.095
+    },
+    "consignee_box": {
+      "x": 0.04,
+      "y": 0.155,
+      "w": 0.185,
+      "h": 0.105
+    },
+    "top_logo": {
+      "x": 0.445,
+      "y": 0.02,
+      "w": 0.175,
+      "h": 0.035
+    },
+    "header_totals": {
+      "x": 0.452,
+      "y": 0.058,
+      "w": 0.165,
+      "h": 0.075
+    },
+    "deliver_to_box": {
+      "x": 0.445,
+      "y": 0.14,
+      "w": 0.18,
+      "h": 0.11
+    },
+    "page_number": {
+      "x": 0.955,
+      "y": 0.205,
+      "w": 0.02,
+      "h": 0.02
+    },
+    "line_table": {
+      "x": 0.02,
+      "y": 0.245,
+      "w": 0.705,
+      "h": 0.395
+    },
+    "footer_left_declaration": {
+      "x": 0.02,
+      "y": 0.64,
+      "w": 0.395,
+      "h": 0.06
+    },
+    "footer_right_declaration": {
+      "x": 0.43,
+      "y": 0.64,
+      "w": 0.345,
+      "h": 0.06
+    },
+    "signature": {
+      "x": 0.11,
+      "y": 0.715,
+      "w": 0.26,
+      "h": 0.135
+    },
+    "registered_office_footer": {
+      "x": 0.27,
+      "y": 0.925,
+      "w": 0.475,
+      "h": 0.025
+    }
+  },
+  "table_columns": [
+    {
+      "name": "full_code",
+      "x": 0.02,
+      "w": 0.08
+    },
+    {
+      "name": "st_code",
+      "x": 0.1,
+      "w": 0.06
+    },
+    {
+      "name": "description",
+      "x": 0.16,
+      "w": 0.29
+    },
+    {
+      "name": "location",
+      "x": 0.45,
+      "w": 0.05
+    },
+    {
+      "name": "qty",
+      "x": 0.5,
+      "w": 0.04
+    },
+    {
+      "name": "uom",
+      "x": 0.54,
+      "w": 0.06
+    },
+    {
+      "name": "gross_weight",
+      "x": 0.6,
+      "w": 0.07
+    },
+    {
+      "name": "net_weight",
+      "x": 0.67,
+      "w": 0.07
+    },
+    {
+      "name": "line_value",
+      "x": 0.74,
+      "w": 0.07
+    },
+    {
+      "name": "country_code",
+      "x": 0.81,
+      "w": 0.05
+    }
+  ],
+  "party_rules": {
+    "consignee_zone": "consignee_box",
+    "deliver_to_zone": "deliver_to_box",
+    "consignor_precedence": [
+      "parties.consignor",
+      "footer.exporter_name",
+      "footer.registered_office_name",
+      "master_data"
+    ]
+  }
+}

@@ -1,0 +1,64 @@
+﻿{
+    "paths":  {
+                  "fusion_utilities_root":  "D:\\Applications\\Fusion_Release_4\\Fusion_TSS\\FLow_Birkdale_QAS\\Utilities",
+                  "inbound_root":  "D:\\Fusion_Hub\\Birkdale",
+                  "output_root":  "D:\\Birkdale_Build\\Outputs",
+                  "queue_names":  {
+                                      "received":  "01_Received",
+                                      "working":  "02_Working",
+                                      "extracted":  "03_Extracted_JSON",
+                                      "summaries":  "04_Summaries",
+                                      "validated":  "05_Validated",
+                                      "review":  "06_Review",
+                                      "rejected":  "07_Rejected",
+                                      "archive":  "08_Archive",
+                                      "logs":  "09_Logs",
+                                      "metrics":  "10_Metrics"
+                                  }
+              },
+    "document":  {
+                     "template_name":  "BIRKDALE_PACKING_LIST_V1",
+                     "single_page_only":  true,
+                     "allowed_extensions":  [
+                                                ".pdf"
+                                            ],
+                     "sidecar_pattern":  "{stem}.aer.json"
+                 },
+    "routing":  {
+                    "validated_min_confidence":  0.95,
+                    "review_min_confidence":  0.85,
+                    "review_on_warning_fail":  true,
+                    "review_if_no_sidecar":  true
+                },
+    "validation":  {
+                       "weight_tolerance_kg":  0.5,
+                       "weight_tolerance_pct":  0.001,
+                       "value_tolerance":  0.5,
+                       "historical_mad_multiplier":  6.0,
+                       "required_parties":  [
+                                                "consignee",
+                                                "deliver_to",
+                                                "consignor"
+                                            ]
+                   },
+    "provider":  {
+                     "type":  "sidecar"
+                 },
+    "reference_data":  {
+                           "party_master_path":  "reference/party_master_template.csv",
+                           "uom_normalization_path":  "reference/uom_normalization.csv",
+                           "historical_summary_path":  "reference/historical_summary_template.csv"
+                       },
+    "rules_file":  "rules/validation_rules.json",
+    "logging":  {
+                    "level":  "INFO",
+                    "file_name":  "birkdale_qas.log"
+                },
+    "providers":  {
+                      "ignored_non_scan_queue":  "11_Ignored_NonScan",
+                      "active":  "scan_ocr_template_provider",
+                      "template_name":  "BIRKDALE_PACKING_LIST_SCAN_V2",
+                      "sidecar_enabled":  false,
+                      "ignore_non_scan":  true
+                  }
+}
