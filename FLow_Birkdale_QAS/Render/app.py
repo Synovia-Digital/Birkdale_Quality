@@ -3,6 +3,7 @@ Synovia Flow -- BKD Pipeline Operations Dashboard v5
 Clean readable theme, CSV upload, Create Declaration forms.
 """
 import os, configparser, pyodbc, base64, io
+<<<<<<< HEAD
 import streamlit as st
 import pandas as pd
 from datetime import datetime, timedelta
@@ -11,6 +12,171 @@ from pathlib import Path
 st.set_page_config(page_title="BKD Pipeline Operations", page_icon="🚢", layout="wide", initial_sidebar_state="collapsed")
 
 # ── Clean readable colour scheme ──────────────────────────────
+=======
+import re
+import streamlit as st
+import streamlit.components.v1 as components
+import pandas as pd
+from datetime import datetime, timedelta
+from pathlib import Path
+from dotenv import load_dotenv
+
+# ── Page config MUST be the first Streamlit command ───────────
+st.set_page_config(
+    page_title="BKD Pipeline Operations",
+    page_icon="🚢",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+LANDING_HTML_PATH = Path(__file__).with_name("index.html")
+LANDING_LOGO_PATH = Path(__file__).with_name("birkdalelogo.png")
+
+load_dotenv(Path(__file__).with_name(".env"))
+
+def get_view():
+    view = st.query_params.get("view", "landing")
+    if isinstance(view, list):
+        view = view[0] if view else "landing"
+    return str(view).strip().lower() or "landing"
+
+
+def read_text_file(path):
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return path.read_text(encoding="cp1252")
+
+
+def load_landing_document():
+    if LANDING_HTML_PATH.exists():
+        return read_text_file(LANDING_HTML_PATH)
+    return None
+
+
+def build_landing_logo_markup():
+    if LANDING_LOGO_PATH.exists():
+        logo_b64 = base64.b64encode(LANDING_LOGO_PATH.read_bytes()).decode("ascii")
+        return f'<img class="logo" src="data:image/png;base64,{logo_b64}" alt="Birkdale" />'
+
+    return """
+<svg class="logo" viewBox="0 0 320 48" xmlns="http://www.w3.org/2000/svg" aria-label="Birkdale">
+  <text x="0" y="40" font-size="44" font-family="'Segoe UI', system-ui, sans-serif"
+        font-weight="800" letter-spacing="6" fill="#9B1553">BIRKDALE</text>
+</svg>
+"""
+
+
+def prepare_landing_document(html_doc):
+    return html_doc.replace("__BIRKDALE_LOGO_BLOCK__", build_landing_logo_markup())
+
+
+def render_landing_page():
+    fallback_html = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Birkdale QAS</title>
+  <style>
+    body { margin: 0; min-height: 100vh; background: #0d0d0f; display: flex; align-items: center; justify-content: center; padding: 2rem; color: #e8e8ec; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    .landing-card { width: 100%; max-width: 680px; border-radius: 24px; padding: 3.5rem 3rem; background: linear-gradient(180deg, rgba(22,22,26,0.96), rgba(14,14,18,0.98)); border: 1px solid rgba(155,21,83,0.22); text-align: center; }
+    .landing-badge { display: inline-block; margin-bottom: 1.2rem; padding: 0.35rem 0.85rem; border-radius: 999px; border: 1px solid rgba(155,21,83,0.35); color: #d35f96; background: rgba(155,21,83,0.12); font-size: 0.74rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+    .logo { display: block; margin: 0 auto 2rem; width: min(100%, 520px); height: auto; }
+    .landing-title { margin: 0 0 0.9rem 0; color: #f5f5f7; font-size: 2.3rem; line-height: 1.1; }
+    .landing-title span { color: #d35f96; }
+    .landing-copy { margin: 0 auto 2rem auto; max-width: 560px; color: #b6b6c3; font-size: 1rem; line-height: 1.75; }
+    .landing-actions { display: flex; justify-content: center; }
+    .landing-cta { display: inline-flex; align-items: center; justify-content: center; min-width: 220px; padding: 0.95rem 1.6rem; border-radius: 14px; background: #9b1553; color: #ffffff; text-decoration: none; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="landing-card">
+    __BIRKDALE_LOGO_BLOCK__
+    <div class="landing-badge">Quality Assurance System</div>
+    <h1 class="landing-title">Birkdale <span>TSS Platform</span></h1>
+    <p class="landing-copy">
+      End-to-end pipeline for managing declarations through the Trader Support Service API,
+      from staging and validation to monitoring and submission.
+    </p>
+    <div class="landing-actions">
+      <a class="landing-cta" href="?view=dashboard" target="_top">Open Dashboard</a>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    st.markdown(
+        """
+<style>
+[data-testid="stHeader"], [data-testid="stToolbar"], [data-testid="stDecoration"] {
+    display: none !important;
+}
+.block-container {
+    max-width: 100% !important;
+    padding: 0 !important;
+}
+div[data-testid="stButton"] {
+    display: flex;
+    justify-content: center;
+    margin-top: -235px;
+    margin-left: auto;
+    margin-right: auto;
+    position: relative;
+    z-index: 9999;
+}
+div[data-testid="stButton"] > button {
+    background: #9B1553 !important;
+    color: #ffffff !important;
+    border: none !important;
+    border-radius: 12px !important;
+    padding: 0.95rem 2.2rem !important;
+    font-size: 1rem !important;
+    font-weight: 700 !important;
+    min-width: 240px !important;
+    box-shadow: 0 4px 20px rgba(155,21,83,0.45) !important;
+}
+
+div[data-testid="stButton"] > button:hover {
+    background: #7a1040 !important;
+}
+</style>
+""",
+        unsafe_allow_html=True,
+    )
+
+    html_doc = load_landing_document()
+    rendered_html = (
+        prepare_landing_document(html_doc)
+        if html_doc
+        else prepare_landing_document(fallback_html)
+    )
+
+    components.html(rendered_html, height=920, scrolling=False)
+
+    # ── Streamlit button overlaid on the landing page ─────────
+    left, center, right = st.columns([1, 1.2, 1])
+    with center:
+        clicked = st.button(
+            "Open Dashboard", key="open_dashboard_btn", use_container_width=True
+        )
+    if clicked:
+        st.query_params["view"] = "dashboard"
+        st.rerun()
+
+
+# ── Route: landing vs dashboard ───────────────────────────────
+if get_view() != "dashboard":
+    render_landing_page()
+    st.stop()
+
+# ══════════════════════════════════════════════════════════════
+#  EVERYTHING BELOW IS DASHBOARD — UNCHANGED
+# ══════════════════════════════════════════════════════════════
+
+>>>>>>> c69297bc6dec30d6325512df4b2a445c42dde4e7
 st.markdown("""<style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap');
 
@@ -513,4 +679,8 @@ with tab_updates:
 # Footer
 api_n = q_val(f"SELECT COUNT(*) FROM {S}.ApiLog")
 tbl_n = q_val(f"SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA='{S}' AND TABLE_TYPE='BASE TABLE'")
+<<<<<<< HEAD
 st.markdown(f'<div class="footer"><strong>Synovia Fusion – TSS Module</strong> · Synovia Digital Ltd · {DB_NAME} · {tbl_n} tables · {api_n} API log entries</div>', unsafe_allow_html=True)
+=======
+st.markdown(f'<div class="footer"><strong>Synovia Fusion – TSS Module</strong> · Synovia Digital Ltd · {DB_NAME} · {tbl_n} tables · {api_n} API log entries</div>', unsafe_allow_html=True)
+>>>>>>> c69297bc6dec30d6325512df4b2a445c42dde4e7
